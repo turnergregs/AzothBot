@@ -114,6 +114,15 @@ def summarize_new(table: str, row: dict) -> str:
     eyeballed for a wrong element or a missing valence without rendering
     anything -- which matters because art is usually uploaded AFTER the insert.
     """
+    # Not a row: what an insert's `add_to_decks` added to a live deck,
+    # `{id, name, added: [{content_type, content_id, name}]}` (game repo,
+    # db/migrations/2026-11-19_bulk_apply_add_to_decks.sql).
+    if table == "add_to_decks":
+        added = row.get("added") or []
+        names = ", ".join(str(item.get("name") or item.get("content_id")) for item in added)
+        ident = f" `#{row['id']}`" if row.get("id") is not None else ""
+        return f"• **{row.get('name') or '(unnamed)'}**{ident} ← {len(added)} added: {names}"
+
     bits = []
     element = row.get("element")
     if "element" in row:
