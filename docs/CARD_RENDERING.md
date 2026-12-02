@@ -920,7 +920,7 @@ actually needs the policy:
 - It is **hand-started and not reliably always-on** ([DEPLOYMENT.md](DEPLOYMENT.md)),
   so a timer may not fire for weeks — exactly when growth has accumulated. Tying
   eviction to the thing that *causes* growth makes the cap an actual ceiling.
-- Growth is **bursty, not time-proportional**. One `/bulk_update` plus a
+- Growth is **bursty, not time-proportional**. One `/bulk_apply` update plus a
   re-render sweep can add hundreds of megabytes in a minute; a sweep every 24h
   permits an arbitrarily large spike in between.
 

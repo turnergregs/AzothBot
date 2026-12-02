@@ -1,6 +1,7 @@
-"""Tests for the `/bulk_insert` and `/bulk_update` reports.
+"""Tests for the `/bulk_apply` report (and the label rules `/bulk_add_to_deck`
+shares).
 
-Both used to reply with a count -- "Updated 5 record(s) in `cards`" -- which
+The bulk commands used to reply with a count -- "Updated 5 record(s) in `cards`" -- which
 confirms the write landed but not what it did. These pin the report that
 replaced it, and in particular the two things a write report must never do:
 show a change that did not happen, or hide one that did.
@@ -236,16 +237,124 @@ def test_a_multi_table_update_has_no_footer_note():
     assert br.table_note({("cards", "A"): ["x"], ("aspects", "B"): ["y"]}) is None
 
 
-def test_an_insert_group_still_counts_its_rows():
-    """bulk_insert keys by TABLE with no record name -- one field per table,
-    holding a line per new row. That label is unaffected."""
-    groups = {("cards", ""): ["• A", "• B"]}
-    assert br.report_fields(groups)[0][0] == "cards (2)"
-    assert br.table_note(groups) is None, "the label already says it"
-
-
 def test_a_record_with_no_changes_says_so():
     """An empty field value is a Discord 400. It also has to read as 'nothing
     changed' rather than as a rendering failure."""
     label, value, _ = br.report_fields({("cards", "Grasp"): []}, "no field changed")[0]
     assert (label, value) == ("Grasp", "*no field changed*")
+
+
+def test_table_note_can_name_what_it_covers():
+    assert br.table_note({("cards", "A"): []}, "updated records") == \
+        "All updated records are in cards."
+
+
+# ---------------------------------------------------------------------------
+# /bulk_apply: one report, driven by each result's section
+# ---------------------------------------------------------------------------
+# Since 2026-12-02 one file inserts, updates and adds to decks. The report must
+# show each the way its old command did: an insert as a line per new row (not
+# rendered, the art comes later), an update as a field diff per record (and
+# rendered), and a deck addition as what went into which deck.
+
+def _insert(table, row, index=0):
+    return {"section": "insert", "table": table, "index": index, "id": row.get("id"),
+            "name": row.get("name"), "before": None, "after": row}
+
+
+def _update(table, before, after, index=0):
+    return {"section": "update", "table": table, "index": index, "id": after.get("id"),
+            "name": after.get("name"), "before": before, "after": after}
+
+
+def _added(deck_id, name, *items):
+    return {"section": "add_to_decks", "table": "add_to_decks", "index": 0, "id": deck_id,
+            "name": name, "before": None,
+            "after": {"id": deck_id, "name": name, "added": [
+                {"content_type": "card", "content_id": i, "name": n} for i, n in items]}}
+
+
+MIXED = [
+    _insert("cards", {"id": 501, "name": "Newbie", "element": "sol", "valence": 3}),
+    _insert("cards", {"id": 502, "name": "Second", "element": "luna", "valence": 1}, 1),
+    _update("cards", {"id": 89, "name": "Recall", "text": "Draw 1"},
+            {"id": 89, "name": "Recall", "text": "Draw 2"}),
+    _update("aspects", {"id": 412, "name": "Old"}, {"id": 412, "name": "Renamed"}),
+    _added(3, "Base Draft Deck", (501, "Newbie"), (502, "Second")),
+]
+
+
+def test_sections_come_in_the_order_applied():
+    labels = [label for label, _, _ in br.apply_report(MIXED)[0]]
+    assert labels == ["New cards (2)", "Recall #89 · cards", "Renamed #412 · aspects",
+                      "Added to decks (1)"]
+
+
+def test_an_insert_lists_each_new_row_with_its_id():
+    fields = br.apply_report(MIXED)[0]
+    value = fields[0][1]
+    assert "Newbie" in value and "#501" in value and "Sol" in value
+    assert "Second" in value and "#502" in value
+
+
+def test_an_update_shows_its_field_diff():
+    fields = dict((label, value) for label, value, _ in br.apply_report(MIXED)[0])
+    assert fields["Recall #89 · cards"] == "`text`: Draw 1 → Draw 2"
+    assert fields["Renamed #412 · aspects"] == "`name`: Old → Renamed"
+
+
+def test_only_updated_items_are_rendered():
+    """Art is uploaded after an insert, so a new card would render with a hole
+    where its art goes. The updated ones are drawn."""
+    touched = br.apply_report(MIXED)[2]
+    assert [(row["id"], kind) for row, kind in touched] == [(89, "card"), (412, "aspect")]
+
+
+def test_a_deck_addition_says_what_went_where():
+    value = br.apply_report(MIXED)[0][-1][1]
+    assert "Base Draft Deck" in value and "#3" in value
+    assert "2 added" in value and "Newbie" in value and "Second" in value
+
+
+def test_two_updates_sharing_a_name_stay_apart():
+    """Updates match by id, so two rows of one name can both be in a file. A
+    report keyed by name alone would show one and drop the other."""
+    results = [_update("cards", {"id": 1, "name": "Twin", "text": "a"}, {"id": 1, "name": "Twin", "text": "b"}),
+               _update("cards", {"id": 2, "name": "Twin", "text": "c"}, {"id": 2, "name": "Twin", "text": "d"}, 1)]
+    labels = [label for label, _, _ in br.apply_report(results)[0]]
+    assert labels == ["Twin #1", "Twin #2"]
+
+
+def test_a_single_table_update_names_its_table_once():
+    results = [_update("cards", {"id": 1, "name": "A", "text": "a"}, {"id": 1, "name": "A", "text": "b"})]
+    fields, notes, _ = br.apply_report(results)
+    assert fields[0][0] == "A #1"
+    assert "All updated records are in cards." in notes
+
+
+def test_new_renderable_rows_explain_why_they_are_not_drawn():
+    notes = br.apply_report([_insert("cards", {"id": 1, "name": "A"})])[1]
+    assert any("not rendered" in note for note in notes)
+    assert not any("not rendered" in note for note in
+                   br.apply_report([_insert("bosses", {"id": 1, "name": "B"})])[1])
+
+
+def test_an_update_that_changed_nothing_says_so():
+    results = [_update("cards", {"id": 1, "name": "A", "text": "a"}, {"id": 1, "name": "A", "text": "a"})]
+    assert br.apply_report(results)[0][0][1] == "*no field changed*"
+
+
+def test_a_result_without_a_section_is_still_reported():
+    """The function always names one; should a result ever come back without,
+    it is placed by its `before` rather than dropped."""
+    results = [{"table": "cards", "index": 0, "id": 1, "name": "A", "before": {"text": "a"},
+                "after": {"id": 1, "name": "A", "text": "b"}},
+               {"table": "cards", "index": 0, "id": 2, "name": "B", "before": None,
+                "after": {"id": 2, "name": "B"}}]
+    labels = [label for label, _, _ in br.apply_report(results)[0]]
+    assert labels == ["New cards (1)", "A #1"]
+
+
+def test_the_title_counts_each_section():
+    assert br.apply_title(MIXED) == "Bulk apply — 2 inserted · 2 updated · 1 deck added to"
+    assert br.apply_title(MIXED[2:3]) == "Bulk apply — 1 updated"

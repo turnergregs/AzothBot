@@ -106,7 +106,7 @@ def invalidate() -> None:
 
     The 60s TTL is the real staleness bound, and it is enough: a genuinely novel
     element or usage type appears about as often as an engine change. This exists
-    for the one path that can introduce several at once -- `/bulk_insert` -- and
+    for the one path that can introduce several at once -- `/bulk_apply` -- and
     for tests, which must not inherit a cache between cases.
     """
     _cache.clear()

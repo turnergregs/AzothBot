@@ -31,7 +31,7 @@ azoth_commands/
   content.py                /show, /render and /rules, across all content types
   search.py                 /search
   heroes.py                 RETIRED -- attacher deliberately not called
-  misc.py                   /bulk_insert, /bulk_update (both via azoth_logic/bulk_apply)
+  misc.py                   /bulk_apply (via azoth_logic/bulk_apply), /bulk_add_to_deck
   stats.py                  /stats subcommands (formatting in azoth_logic/stats_format)
   daily_update.py           Scheduled analytics reports + its background task
   announcements.py          /announce (checks in azoth_logic/announcements)
@@ -54,7 +54,7 @@ azoth_logic/
                             plus the deck-membership liveness filter
   content_search.py         The filters behind /search
   rite_schema.py            Which side of the events -> rites rename the database is on
-  bulk_report.py            Diffs and summaries for /bulk_insert and /bulk_update
+  bulk_report.py            Diffs and summaries for /bulk_apply and /bulk_add_to_deck
   deck_staging.py           /stage and /merge_staging: which decks an item leaves or joins, and the move
   bulk_apply.py             The transactional write itself -- one RPC, one transaction
   taxonomy.py               Elements, card types, attributes, deck types -- was six tables
@@ -167,9 +167,11 @@ a followup. Commands that send their own files or embeds return `None`.
 | `delete_record(table, id)` | Hard delete. **No command calls this any more** — the four `/delete_*` commands were removed 2026-08-27 |
 | `soft_delete_record(table, id)` | Sets `archived_at`; delegates to `update_record` |
 
-Bulk writes do **not** go through these. `/bulk_insert` and `/bulk_update` call
-the `public.bulk_apply` database function through `azoth_logic/bulk_apply.py`, so
-the whole payload lands in one transaction — see
+Bulk writes do **not** go through these. `/bulk_apply` (one command since
+2026-12-02, replacing `/bulk_insert` and `/bulk_update`) calls the
+`public.bulk_apply(payload)` database function through
+`azoth_logic/bulk_apply.py`, so a file's inserts, updates (matched by `id`) and
+deck additions land in one transaction — see
 [CONTENT_PIPELINE.md](CONTENT_PIPELINE.md#bulk-gotchas).
 
 ### Failures raise; only genuine emptiness returns `[]`

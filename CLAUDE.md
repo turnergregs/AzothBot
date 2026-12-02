@@ -241,10 +241,14 @@ snapshot exported from Supabase. The database is the source of truth, and this b
 is how content gets into it.
 
 For anything with real mechanics (`actions`, `triggers`, `properties` — all
-`jsonb`), the `create_*` slash commands are insufficient. Produce a bulk-insert
-JSON per the game repo's `skills/content-creation/` contract and upload it with
-`/bulk_insert`. To change existing rows use `/bulk_update` — different rules
-(matched by `name`, never send `id`, partial fields, rename via `new_name`).
+`jsonb`), the `create_*` slash commands are insufficient. Produce a bulk JSON
+per the game repo's `skills/content-creation/` contract and upload it with
+`/bulk_apply` (one command since 2026-12-02, replacing `/bulk_insert` and
+`/bulk_update`). One file has up to three sections, applied in one transaction:
+`insert` (new rows by table, never an `id`), `update` (rows by table, each
+matched by its numeric `id` only, never by name; partial fields; setting `name`
+renames, `new_name` is refused) and `add_to_decks` (`{id, contents}`; a deck
+entry gives `content_id`, or `name` only for a row the same file inserts).
 See `docs/CONTENT_PIPELINE.md`.
 
 ## What NOT to Do
@@ -254,7 +258,7 @@ See `docs/CONTENT_PIPELINE.md`.
 - Don't trust an empty result — check which Supabase key is loaded
 - Don't quote a `/stats` number as fact — see `docs/ANALYTICS.md` for why
 - Don't write content into the game repo's `assets/game_data/` — hand over a
-  bulk_insert JSON instead
+  `/bulk_apply` JSON instead
 - Don't undo the daily-update safeguards — claim-before-send, the atomic state
   write, and the catch-everything sweep in `_send_due_channels` each fix a real
   bug, all commented at the site. The sweep looks like swallowing and is not: an

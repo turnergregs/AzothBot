@@ -1,6 +1,6 @@
 # Testing
 
-AzothBot uses **pytest**. 1211 tests, all offline — nothing in the suite touches
+AzothBot uses **pytest**. 1294 tests, all offline — nothing in the suite touches
 the live database.
 
 ```bash
@@ -22,16 +22,16 @@ Added 2026-08-26. Before that there was no suite at all.
 | `tests/test_daily_update.py` | 87 | The daily report: turn-grain aggregation, send/claim ordering, state file, scheduling, embed limits, the due-channel sweep surviving a failure, the backlog of missed days, the failure notice, and draft packs |
 | `tests/test_helpers.py` | 35 | Key-role detection, autocomplete degradation, filename slugging, embed packing, missing-asset guidance |
 | `tests/test_search.py` | 30 | `/search` filters, the deep `actions`/`triggers`/`properties` scan, sort orders |
-| `tests/test_bulk_report.py` | 45 | Bulk diffs: changed-fields-only, jsonb shape not contents, announced truncation |
+| `tests/test_bulk_report.py` | 57 | Bulk diffs: changed-fields-only, jsonb shape not contents, announced truncation; the `/bulk_apply` report driven by each result's `section` (new rows listed, updates diffed and rendered, deck additions listed, updates labelled by id so two of one name stay apart) |
 | `tests/test_deck_staging.py` | 22 | `/merge_staging`: each kind routed to the live deck already holding the most of it with no deck id anywhere, starter / curse / custom / archived decks never a destination, a kind with no home or a tie refusing the whole merge, rows moved by id out of Staging rather than copied, and a failed move saying which decks already received theirs. `/stage`: every copy out of the decks that deal the item's kind and no others, one copy added for an item no deck deals but never a second, and a typed name refused when it matches more than one item |
-| `tests/test_command_registration.py` | 35 | **What the cog actually exposes**, and that no name in it is undefined at runtime |
+| `tests/test_command_registration.py` | 48 | **What the cog actually exposes**, and that no name in it is undefined at runtime (and that `/bulk_insert` / `/bulk_update` are gone and `/bulk_apply` is reachable, 2026-12-02) |
 | `tests/test_art_cache.py` | 32 | Both caches: content-hash render keys, art TTL, invalidation after a re-upload |
 | `tests/test_content_get.py` | 31 | The `/show` embed: which fields show, which are deliberately omitted — plus `/rules`, which carries exactly the four `jsonb` fields `/show` drops |
 | `tests/test_stats_format.py` | 36 | `/stats` rendering: `avg_combo_log10` as an order of magnitude, compacted combos, the scoreboard carrying its denominator |
 | `tests/test_holo.py` | 18 | The holographic sheen: constants taken from the MATERIAL not the shader defaults, `_metallicness` extrapolating past 1, white tinting (the catalyst bug) while staying weaker than saturated colour |
 | `tests/test_upgrades.py` | 33 | The engine's upgrade rules, transcribed: tier selection and gaps, `_added` append semantics, replace-before-add ordering, and cards that upgrade into aspects |
 | `tests/test_taxonomy.py` | 26 | The vocabularies that were six tables: canonical lists match the game, in-use values are unioned in, a failed read never loses the hardcoded list |
-| `tests/test_bulk_apply.py` | 21 | The client half of the transactional bulk write: payload passed through unmangled, malformed input refused without a round trip, database errors made readable |
+| `tests/test_bulk_apply.py` | 39 | The client half of the transactional bulk write: payload passed through unmangled with no `mode`, malformed input refused without a round trip (the pre-2026-12-02 tables-at-the-top shape, an insert with an `id`, an update without a numeric `id`, `new_name`, an update of only `id`, a malformed `add_to_decks`), database errors made readable |
 | `tests/test_content_index.py` | 31 | The autocomplete index: TTL, explicit invalidation, ref encoding, match ranking — and **liveness**: retired content hidden, `/add_to_deck` still seeing it, a live name beating a retired one, and the empty-live-set fallback that stops a failed deck read from hiding all 626 rows |
 | `tests/test_deck_render.py` | 39 | Grid and hand layout (a badged card drawn the size of its neighbours, its badge in a shared margin), art deduplication, per-kind bucket routing — plus the upgrade comparison: gif-vs-png selection, a still side holding while the other animates, and cache keys that cover both faces |
 | `tests/test_placeholders.py` | 25 | The `{...}` display placeholders, transcribed from the game's own suite: flat odds for every live row, Godot's half-away-from-zero rounding, and a malformed or run-state token staying visible |
@@ -163,8 +163,9 @@ Honest list of what is **not** covered:
   plpgsql function, and the whole point of it is transaction behaviour the
   offline suite has no database to observe. It has its own verification instead:
   `db/tests/bulk_apply_test.sql` in the **game repo**, run against a throwaway
-  Postgres. Ten scenarios, including the rollback cases that are the reason the
-  function exists.
+  Postgres. Its scenarios include the rollback cases that are the reason the
+  function exists, and since 2026-12-02 the one-argument `bulk_apply(payload)`
+  (sections, updates by id, deck stamps) and `decks_with_contents`' `updated_at`.
 
   ```bash
   createdb bulk_apply_scratch

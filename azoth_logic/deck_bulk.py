@@ -13,11 +13,14 @@ picked from autocomplete. This takes one JSON file instead:
             {"content_type": "card", "content_id": 447}]}
     ]}
 
-An entry is the same shape `/bulk_insert` accepts under a new deck's `contents`
-(game repo, skills/content-creation/references/EXPORT_FORMAT.md § decks[]):
-`content_type` is card (default), aspect or rite; the item is named by
-`content_id` or by `name`; one entry per copy. So a file can be written by hand
-or cut out of an insert payload.
+An entry is the same shape `/bulk_apply` takes under a new deck's `contents`
+or an `add_to_decks` deck (game repo,
+skills/content-creation/references/EXPORT_FORMAT.md § decks[]): `content_type`
+is card (default), aspect or rite; the item is named by `content_id` or by
+`name`; one entry per copy. So a file can be written by hand or cut out of a
+bulk_apply payload. One difference: `/bulk_apply` takes a `name` only for a row
+the same file inserts (2026-12-02), while this command looks names up among
+existing rows, refusing an ambiguous one.
 
 ALL OR NOTHING
 

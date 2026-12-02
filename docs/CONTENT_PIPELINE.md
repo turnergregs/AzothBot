@@ -20,12 +20,11 @@ AzothBot is how content actually enters the authoritative store.
 | Route | Use when | Scale |
 |---|---|---|
 | **Slash commands** (`/create_card`, …) | Making or tweaking one thing, interactively | 1 item |
-| **`/bulk_insert`** | Adding a batch — a whole draft pack, a new boss with its content | Many items, many tables |
-| **`/bulk_update`** | Changing fields on content that already exists | Many items, many tables |
+| **`/bulk_apply`** | A batch: new content, changes to live content and the decks to put it in, in one file | Many items, many tables |
 | **Direct SQL** | Anything the above can't express | Escape hatch |
 
-`bulk_insert` and `bulk_update` are **not interchangeable**. Different rules,
-different match semantics.
+`/bulk_apply` replaced `/bulk_insert` and `/bulk_update` on 2026-12-02. One file
+can now insert, update and add to decks at once, in one transaction.
 
 ---
 
@@ -47,78 +46,115 @@ Each one:
 **Limitation:** these commands cover the flat scalar fields — name, text, element,
 valence, colour. They cannot author `actions`, `triggers`
 or `properties`, which are `jsonb`. Anything with real mechanics goes through
-bulk insert.
+`/bulk_apply`.
 
 ---
 
 ## Bulk route
 
-Both commands take a **JSON file attachment** whose top level is an object keyed
-by Supabase table name:
+`/bulk_apply` takes a **JSON file attachment** of up to three sections, applied
+in this order (since 2026-12-02):
 
 ```json
 {
-  "cards":             [ /* ... */ ],
-  "aspects":           [ /* ... */ ],
-  "rites":             [ /* ... */ ],
-  "heroes":            [ /* ... */ ],
-  "bosses":            [ /* ... */ ],
-  "custom_actions":    [ /* ... */ ],
-  "custom_properties": [ /* ... */ ]
+  "insert": {
+    "cards":   [{"name": "Brand New Card", "...": "..."}],
+    "decks":   [{"name": "New Deck", "contents": [{"name": "Brand New Card"}]}]
+  },
+  "update": {
+    "cards":   [{"id": 89, "text": "Draw 2"}],
+    "aspects": [{"id": 412, "name": "Renamed Aspect"}]
+  },
+  "add_to_decks": [
+    {"id": 3, "contents": [
+      {"content_type": "card", "name": "Brand New Card"},
+      {"content_type": "aspect", "content_id": 412}]}
+  ]
 }
 ```
 
-Include only tables with at least one item.
+Each section is optional; the file needs at least one record. `insert` and
+`update` are keyed by Supabase table name (`cards`, `aspects`, `rites`,
+`heroes`, `bosses`, `decks`, `deck_contents`, `macros`, `custom_actions`,
+`custom_properties`, `custom_triggers`; the function holds the allowlist), each
+a non-empty list of records. **A table at the top level is the pre-2026-12-02
+shape** and is refused with a message saying to put it under `insert` or
+`update`.
 
 > **The full specification lives in the game repo**, at
 > `skills/content-creation/references/EXPORT_FORMAT.md` — field-by-field minimums
 > per table, which runtime fields to strip, and worked examples. This document
 > covers what the *bot* does; that one covers what to put in the file.
 
-### `bulk_insert`
+The whole file is handed to the `bulk_apply(payload)` database function and
+applied in **one transaction**. `azoth_logic/bulk_apply.py` checks the shape
+first so the common mistakes come back without a round trip; the function
+re-checks everything and is the authority.
 
-Each entry **is the row**, so every key must be a real column. The whole payload
-is handed to the `bulk_apply` database function and applied in **one
-transaction**.
+### `insert`
 
-- **Never send `id`** — Supabase assigns it.
+Each entry **is the row**, so every key must be a real column.
+
+- **Never send `id`** — Supabase assigns it. An insert with an `id` is refused
+  (it is almost always an update in the wrong section).
 - **Never send** `created_at` / `updated_at` / `archived_at`, or runtime-only
   fields (`custom`, `editable`, `instance_id`, `phantom`, `upgraded`, and the rest
   listed in the spec).
-- **A bad entry aborts everything.** The reply names the table, the record index
-  and the offending column; nothing is written. Fix the file and re-upload.
+- `decks` go after every other table, so a new deck's `contents` can name a row
+  the same file inserts.
 
-### `bulk_update`
+### `update`
 
-Matches existing rows **by `name`** and PATCHes them.
+Finds each row **by its numeric `id`** and PATCHes it. The id is the only way a
+row is matched, never the name: names are not unique (a pack deck has an
+archived twin of the same name, and nothing stops two cards sharing one).
 
-```python
-original_name = entry.get("name")     # the match key
-update_data.pop("name")               # name selects; it never writes
-if "new_name" in update_data:         # renaming goes through new_name
-    update_data["name"] = update_data.pop("new_name")
-```
-
-Five rules that catch people:
-
-1. **`name` is the match key, not `id`.** It selects the row and is then popped
-   off the payload. An entry without `name` is skipped.
-2. **Never send `id`.** It's a PATCH — every key present gets written, so an `id`
-   is an attempt to overwrite the primary key.
-3. **It's partial.** Send only what's changing. Unsent columns keep their values.
-4. **Rename with `new_name`.** `{"name": "Old", "new_name": "New"}`.
-5. **Don't send `updated_at`** — the bot stamps it.
+1. **`id` is required and is the match key.** It picks the row and is never
+   written. An id that matches no row aborts the file.
+2. **It's partial.** Send only what's changing. Unsent columns keep their values.
+   A record with nothing but `id` is refused.
+3. **`name` is an ordinary column**, so setting it renames. `new_name` (the old
+   rename key) is refused.
+4. **Don't send `updated_at`** — the function stamps it.
 
 To replace a repeated field, send the whole new array (`"triggers": [...]`
 overwrites); to clear one, send `[]`.
 
+### `add_to_decks`
+
+A list of `{id, contents}`, adding to existing **live** decks (an archived deck
+is refused; the game never loads it). `{name, contents}` names a deck only when
+the same file inserts it. Added rows go after what the deck already holds.
+
+### Deck entries
+
+A deck entry — in a new deck's `contents` or an `add_to_decks` deck's — is
+`{content_type, content_id}` or `{content_type, name}`, `content_type` card
+(default), aspect or rite, one entry per copy. **`name` is only for a row the
+same file inserts**; an existing row is always given by `content_id`. An entry
+giving both must agree.
+
+### Decks the game re-reads
+
+The game rewrites a deck's cached copy only when the deck's `updated_at` moves.
+The function stamps `updated_at` on every deck whose contents the file changes
+(an `add_to_decks` deck, or a deck a `deck_contents` insert or update touches).
+And since 2026-12-02 `decks_with_contents` reports the newest `updated_at` of the
+deck **and its contents** (game repo,
+`db/migrations/2026-12-02_decks_content_updated_at.sql`), so an edit to a card,
+aspect or rite by any command refreshes the players' cached decks that hold it.
+
 ### What the reply tells you
 
-Both commands report what the action actually did, not just a count.
+`/bulk_apply` reports what the file actually did, not just a count. The embed's
+title counts each section (`Bulk apply — 2 inserted · 3 updated · 1 deck added
+to`) and its fields come in the order applied: new rows, then updated rows,
+then deck additions. What each part shows is decided by each result's `section`
+(`bulk_report.apply_report`).
 
-**`/bulk_update`** shows a **per-record diff** — the fields that changed, old → new
-— and **renders the updated items** as a grid (up to 12). It has both rows to
-hand: the pre-update record it matched by name, and the row the write returned.
+**Updated rows** show a **per-record diff** — the fields that changed, old → new
+— and are **rendered** as a grid (up to 12). The function returns both rows: the
+one it matched by id, and the row the write produced.
 
 The diff is **two tiers**, since 2026-08-28. Before that it was flat, and a real
 nine-card update came back 36 lines long, 27 of which were blob shape:
@@ -141,40 +177,44 @@ nine-card update came back 36 lines long, 27 of which were blob shape:
 - `updated_at`, `created_at`, `created_by` and `id` are excluded. `updated_at`
   changes on every write, so reporting it would put a spurious line on every
   record.
-- **The table is named once.** A record's field label is just its name; the
-  table moves to the footer ("All records are in cards."). It goes back onto
-  every label — `Recall · cards` — when the payload spans more than one table,
-  because names collide across types.
+- **Each record is labelled by its name and id** (`Recall #89`), since two
+  updated rows may share a name. **The table is named once**: it moves to the
+  footer ("All updated records are in cards."), and goes back onto every label —
+  `Recall #89 · cards` — when the updates span more than one table.
 - Long values truncate, and truncation is **always announced**. Silent
   truncation in a write report reads as "that is everything that changed" when
   it is not.
 
-**`/bulk_insert`** lists each new row with its id and identifying attributes —
+**New rows** are one field per table (`New cards (2)`), a line per row with its
+id and identifying attributes —
 `• **Newbie** #501 — Sol · v3 · Wild · no art` — so a wrong element or a missing
 valence is visible without opening anything.
 
-It **does not render**, on purpose: art is uploaded *after* an insert, not with
+They are **not rendered**, on purpose: art is uploaded *after* an insert, not with
 it, so every card would come back with a hole in the middle. That reads as a
 broken renderer rather than as "no art yet". The per-row summary flags `no art`
 instead, and the footer says why.
 
-Both invalidate the content index, so new or renamed items are selectable in
+**Added to decks** is one field with a line per deck: its name and id, how many
+rows were added and what they were.
+
+The command invalidates the content index, so new or renamed items are selectable in
 `/show`, `/render` and `/search` immediately.
 
 ### Bulk gotchas
 
-- **All-or-nothing since 2026-08-27.** Both commands call one database function
-  in a single transaction. If any record is rejected, every record is rolled
-  back — there is never a half-applied payload to clean up. Before this, a
-  failure at record 40 of 60 left 39 rows written.
-- **Duplicate names are refused, not guessed.** `bulk_update` used to take
-  `matches[0]`, so two rows sharing a name meant you could not tell which one you
-  changed. The function now aborts and says how many it found.
-- **A missing row is skipped, not created.** `bulk_update` never inserts.
+- **All-or-nothing since 2026-08-27.** The command calls one database function
+  in a single transaction. If any record is rejected, every record in every
+  section is rolled back — there is never a half-applied payload to clean up.
+  Before this, a failure at record 40 of 60 left 39 rows written.
+- **Rows are matched by id, never by name** (2026-12-02). Before, `/bulk_update`
+  matched by `name` and refused a name shared by two rows; now the id decides,
+  and a missing id aborts the file rather than being skipped.
+- **An update never inserts.** An id matching no row aborts the file.
 - **You get one error, not a list.** The transaction stops at the first bad
   record, so the reply names that record and nothing further. A payload with
   three mistakes takes three uploads to clear.
-- **Both are 🔒 authorized-only**, and the deployed bot's service-role key means
+- **`/bulk_apply` is 🔒 authorized-only**, and the deployed bot's service-role key means
   there is no database-level guard behind that check.
 
 ---
@@ -183,13 +223,16 @@ Both invalidate the content index, so new or renamed items are selectable in
 
 The game repo carries a `content-creation` **skill** (`skills/content-creation/`)
 that turns a prose pitch — "a card that purges a pattern when discarded" — into a
-valid bulk-insert payload. It knows the action catalog, trigger events,
+valid bulk payload. It knows the action catalog, trigger events,
 placeholder paths, and the complexity limits of the engine.
 
 That skill is the recommended front end for anything non-trivial. It writes to
 `generated_content/<slug>.bulk.json` (insert) or
 `generated_content/<slug>.bulk_update.json` (update), and the file gets uploaded
-here.
+here with `/bulk_apply`. Since 2026-12-02 the bot takes only the sectioned
+shape above, so a file written for the old commands (tables at the top level,
+updates by `name`) must be put under `insert` / `update` first, its updates
+given ids.
 
 The game also has an in-game **Codex editor** that exports the same format —
 `docs/CODEX_EDITOR.md` in the game repo.
@@ -205,7 +248,7 @@ The game also has an in-game **Codex editor** that exports the same format —
    ├─ Codex editor exporter ──┤──→  <slug>.bulk.json
    └─ hand-written JSON ──────┘            │
                                            ▼
-                              /bulk_insert  or  /bulk_update   (AzothBot)
+                                   /bulk_apply   (AzothBot)
                                            │
                                            ▼
                                   Supabase  ← authoritative
@@ -226,14 +269,15 @@ fallback snapshot knows about it.
 ## Checklist for adding content
 
 1. Author the payload — skill, Codex export, or by hand.
-2. Confirm it's the right shape: insert for new rows, update for existing.
-3. Upload via `/bulk_insert` or `/bulk_update`.
-4. **Read the reply.** Partial success is normal; the summary is the only place
-   per-row failures appear.
+2. Confirm it's the right shape: new rows under `insert`, changes under `update`
+   by id, deck additions under `add_to_decks`.
+3. Upload via `/bulk_apply`.
+4. **Read the reply.** The write is all or nothing; the reply is where you check
+   that what landed is what you meant.
 5. Verify with `/show` — note it omits `actions`,
    `triggers` and `properties`, so check those in the database directly.
-6. Add to a deck if it should be draftable — `/add_to_deck`, or the `deck`
-   parameter on a `create_*` command. **Content not in a deck never appears in
+6. Add to a deck if it should be draftable — `add_to_decks` in the same file,
+   `/add_to_deck`, or the `deck` parameter on a `create_*` command. **Content not in a deck never appears in
    the game.**
 7. Trigger an asset re-export in the game repo when convenient, to resync the
    fallback snapshot.

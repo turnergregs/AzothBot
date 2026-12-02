@@ -95,6 +95,15 @@ pip install -r requirements.txt   # only if requirements changed
 
 There is nothing else — no build step, no migrations from this side.
 
+> **The 2026-12-02 `/bulk_apply` update must go out with its migration.** Apply
+> the game repo's `db/migrations/2026-12-02_bulk_apply_one_file.sql` and deploy
+> this bot build together: the migration drops the two-argument `bulk_apply`
+> that the old `/bulk_insert` and `/bulk_update` call, and this build calls the
+> new one-argument function, which does not exist until it is applied. (Apply
+> `2026-12-02_decks_content_updated_at.sql` too: with it, `decks_with_contents`
+> reports the newest `updated_at` of a deck and its contents, so card edits by
+> any command refresh players' cached decks.)
+
 ## Configuration
 
 Every setting comes from `.env`. Copy `.env.example` and fill it in.
@@ -143,7 +152,7 @@ Consequences to keep in mind:
   player names and full run history.
 - **No command deletes content any more.** All four `/delete_*` commands were
   removed 2026-08-27 precisely because an authorized user had no confirmation
-  step and no database-level backstop. `/bulk_update` and the `create_*` /
+  step and no database-level backstop. `/bulk_apply` and the `create_*` /
   `update_*` commands can still overwrite content, and art upload is
   destructive by design (flat, upserting filenames).
 - **There are still no backups configured from this repo.** Anything that does

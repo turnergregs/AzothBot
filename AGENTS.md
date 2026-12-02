@@ -65,7 +65,7 @@ azoth_commands/
   content.py              /show and /render, across all content types
   search.py               /search
   heroes.py               RETIRED -- attacher deliberately not called
-  misc.py                 bulk_insert / bulk_update
+  misc.py                 bulk_apply / bulk_add_to_deck
   stats.py                /stats subcommands
   daily_update.py         Scheduled reports + background task
 
@@ -243,7 +243,7 @@ real `turns` data. There is no CI. See `docs/TESTING.md` § Gaps.
 ## What NOT to Do
 
 - **Don't write content directly into the game repo's `assets/game_data/`** — that
-  is a fallback snapshot. Content goes into Supabase, via `/bulk_insert`.
+  is a fallback snapshot. Content goes into Supabase, via `/bulk_apply`.
 - **Don't add a write command without `require_authorized=True`.**
 - **Don't add a taxonomy table back.** Elements, card types, attributes and
   deck types live in `azoth_logic/taxonomy.py`, beside the game constants they

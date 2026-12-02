@@ -14,7 +14,7 @@ registered to a single dev guild.
 |---|---|---|
 | **Content CRUD** | `create/update/show/render` for cards, aspects, rites, decks. Nothing deletes — see [Deletion](docs/COMMANDS.md#deletion--removed-2026-08-27) | [COMMANDS.md](docs/COMMANDS.md) |
 | **Deck curation** | `add_to_deck`, `remove_from_deck` | [COMMANDS.md](docs/COMMANDS.md#deck-curation) |
-| **Bulk ingest** | `bulk_insert`, `bulk_update` from a JSON attachment | [CONTENT_PIPELINE.md](docs/CONTENT_PIPELINE.md) |
+| **Bulk ingest** | `bulk_apply` from a JSON attachment: inserts, updates by id and deck additions in one transaction | [CONTENT_PIPELINE.md](docs/CONTENT_PIPELINE.md) |
 | **Analytics** | `/stats` subcommands, scheduled `daily_update` reports | [ANALYTICS.md](docs/ANALYTICS.md) |
 | **Rendering** | Procedural card/ritual art from eigenfunction data | [RENDERING.md](docs/RENDERING.md) |
 

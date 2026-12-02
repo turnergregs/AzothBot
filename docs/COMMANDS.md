@@ -304,7 +304,8 @@ the game never loads.
 ### `/merge_staging`: the release step for staged content
 
 Cards, aspects and rites for the next release are uploaded early into the
-**Staging** deck (`/bulk_insert`, then `/bulk_add_to_deck`). Every build
+**Staging** deck (`/bulk_apply`, whose `add_to_decks` can put the new rows
+into Staging in the same file, or `/bulk_add_to_deck` afterwards). Every build
 downloads that deck and none deals from it. `/merge_staging` empties it into the
 live decks, and **from then on every build deals those items**, the older ones
 included: run it with the release, not before.
@@ -432,30 +433,62 @@ straight back.
 
 | Command | Access | Parameters |
 |---|---|---|
-| `/bulk_insert` | 🔒 | `json_file` (attachment) |
-| `/bulk_update` | 🔒 | `json_file` (attachment) |
+| `/bulk_apply` | 🔒 | `json_file` (attachment) |
 
-Both take a JSON object keyed by table name, with a list of records per table.
-`bulk_insert` inserts rows as given; `bulk_update` matches existing rows **by
-`name`** and applies partial field updates (use `new_name` to rename).
+**One command since 2026-12-02**, replacing `/bulk_insert` and `/bulk_update`
+(removed, no aliases). One file carries up to three sections:
 
-**Both are transactional** (2026-08-27). The payload goes to the `bulk_apply`
-database function and applies in one statement, so a rejected record rolls the
-whole payload back — there is no half-applied state. The reply names the table,
-the record index and what was wrong with it.
+```json
+{
+  "insert": {"cards": [{"name": "Brand New Card", "...": "..."}]},
+  "update": {"cards": [{"id": 89, "text": "Draw 2"}],
+             "aspects": [{"id": 412, "name": "Renamed"}]},
+  "add_to_decks": [{"id": 3, "contents": [
+      {"content_type": "card", "name": "Brand New Card"},
+      {"content_type": "aspect", "content_id": 412}]}]
+}
+```
+
+- **`insert`**: new rows keyed by table. A record never carries `id`; the
+  database assigns it. A new deck's `contents` may name rows the same file
+  inserts.
+- **`update`**: keyed by table, every record by its numeric **`id`**, the only
+  way a row is matched (never by name). Every other key replaces that column (a
+  partial update); `name` is an ordinary column, so setting it renames.
+  `new_name` is refused, and so is a record with nothing but `id`.
+- **`add_to_decks`**: a list of `{id, contents}` adding to existing live decks
+  (`{name, contents}` only for a deck the same file inserts).
+- A deck entry gives `content_id`, or `name` only for a row the same file
+  inserts. Existing rows are never looked up by name.
+
+A file keyed by table at the top level (the old shape) is refused with a
+message saying to put its records under `insert` or `update`.
+
+**Transactional** (since 2026-08-27). The payload goes to the
+`bulk_apply(payload)` database function and applies in one statement, in the
+order insert → update → add_to_decks, so a rejected record anywhere rolls the
+whole file back — there is no half-applied state. The reply names the section,
+the table, the record index and what was wrong. `azoth_logic/bulk_apply.py`
+catches the common shape mistakes before the round trip; the function is the
+authority. Every deck whose contents the file changes has its `updated_at`
+stamped by the function, so the game refreshes its cached copy.
 
 This replaced a Python loop that issued one request per record. PostgREST wraps
 each *request* in a transaction, so 60 records meant 60 transactions and a
 failure at record 40 left 39 rows written — with no command able to remove them
 once `/delete_*` was retired the same day.
 
-Both reply with an embed describing the action: `/bulk_update` gives a per-record
-field diff of the **player-facing** fields — the mechanic blobs (`actions`,
-`triggers`, `properties`, `upgrades`) collapse into one note, and only when the
-rules text did not move — **and renders the updated items**; `/bulk_insert` lists each new row
-with its id and attributes but does **not** render, because art is uploaded after
-an insert. Errors are listed with the rest, and any truncation is announced. See
-[CONTENT_PIPELINE.md](CONTENT_PIPELINE.md#what-the-reply-tells-you).
+The reply is an embed titled with what each section did (`Bulk apply — 2
+inserted · 3 updated · 1 deck added to`), its fields in the order applied:
+**new rows** one field per table (`New cards (2)`), a line per row with its id
+and attributes, **not rendered** because art is uploaded after an insert;
+**updated rows** one field per record (`Recall #89`, with `· cards` when the
+updates span several tables) holding the field diff of the **player-facing**
+fields — the mechanic blobs (`actions`, `triggers`, `properties`, `upgrades`)
+collapse into one note, and only when the rules text did not move — **and the
+updated items rendered** as one grid under the last embed; and **Added to
+decks**, a line per deck naming what went into it. Any truncation is announced.
+See [CONTENT_PIPELINE.md](CONTENT_PIPELINE.md#what-the-reply-tells-you).
 
 Full format specification and workflow: [CONTENT_PIPELINE.md](CONTENT_PIPELINE.md).
 
@@ -787,7 +820,7 @@ loudly rather than posting nothing.
 of `/stats`.
 
 **Authorized users only:** every `create_*` and `update_*`, `/add_to_deck`,
-`/remove_from_deck`, `/stage`, `/merge_staging`, `/cache clear`, `/bulk_insert`, `/bulk_update`, `/announce`, `/daily_update`, `/daily_update_repost`, `/daily_reports`, `/live_reports`.
+`/remove_from_deck`, `/bulk_add_to_deck`, `/stage`, `/merge_staging`, `/cache clear`, `/bulk_apply`, `/announce`, `/daily_update`, `/daily_update_repost`, `/daily_reports`, `/live_reports`.
 
 **Removed 2026-08-26:** all 10 commands for the two retired content types, along with their
 modules. Both content types are retired — see [AZOTH.md](AZOTH.md#ritual-means-two-different-things-one-of-them-is-dead).
@@ -799,6 +832,10 @@ modules. Both content types are retired — see [AZOTH.md](AZOTH.md#ritual-means
 
 **Removed 2026-08-27:** all four `/delete_*` commands — see
 [Deletion](#deletion--removed-2026-08-27). Nothing deletes content now.
+
+**Merged 2026-12-02:** `/bulk_insert` and `/bulk_update` → `/bulk_apply`
+(see [Bulk ingest](#bulk-ingest)). The old names are asserted gone in
+`tests/test_command_registration.py`.
 
 **Hidden 2026-08-27:** `/postpone` — commented out in
 `azoth_commands/decks.py`, see [Deck curation](#hidden-2026-08-27-postpone).

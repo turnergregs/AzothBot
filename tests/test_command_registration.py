@@ -146,13 +146,22 @@ def test_the_generic_lookup_commands_exist():
                                   # Renamed 2026-08-27.
                                   "get", "get_deck", "draft_deck",
                                   # Grouped under /stats draft 2026-09-03.
-                                  "draft_pool", "draft_rates"])
+                                  "draft_pool", "draft_rates",
+                                  # One /bulk_apply since 2026-12-02; the function
+                                  # they called is dropped, so an alias would fail.
+                                  "bulk_insert", "bulk_update"])
 def test_superseded_commands_are_gone(gone):
-    """Names retired on 2026-08-26, plus the 2026-08-27 renames.
+    """Names retired on 2026-08-26, plus later renames and merges.
 
     A reappearance means a revert went half-way -- or, for the renames, that
     someone re-added the old name alongside the new one."""
     assert gone not in _registered_command_names()
+
+
+def test_bulk_apply_is_reachable():
+    """The one bulk write since 2026-12-02. Losing it leaves no way to ship a
+    content file from Discord."""
+    assert "bulk_apply" in _registered_command_names()
 
 
 def test_the_draft_subcommands_are_all_reachable():

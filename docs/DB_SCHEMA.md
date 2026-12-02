@@ -157,7 +157,7 @@ verbatim with their defects annotated but not fixed.
 | `turn_clearing_view` | — | One row per regular turn with patterns to solve: `clear_index`, `links_before/after`, `seconds_before/after`. NULL `clear_index` = never cleared, kept so the denominator survives |
 | `turn_scoreboard_view` | — | One row per (`act`, `axis`) plus an `act IS NULL` rollup per axis: `turns_sampled`, `avg_count`, `avg_threshold`, `times_hit`, `hit_rate`, `times_won`, `won_rate`, `avg_life_when_won`. Added 2026-08-31; surfaced by `/stats scoreboard`. **Do not `sum(turns_sampled)`** — each turn appears once per axis plus once in the rollup |
 | `draft_deck_view` | 1 | `deck_name`, `cards`, `aspects`, plus `element_counts` and `valence_counts` — **jsonb histograms** keyed by the value, valence-less cards under `none`, elementless ones under `catalyst` (2026-09-03; they replace `anima`/`blood`/`sol`/`combo` and `1v`–`6v`, which could not report a value that had no column — four cards above valence 6 and 24 with none were counted by nothing). `cards`/`aspects` cover base, non-archived `usage_type = 'draft'` decks. **Rites are counted separately** as `rite_templates` + `rite_weight_counts` (jsonb, weight → templates carrying it): they are drawn WITH REPLACEMENT into ~`floor(0.7·pool/6.3)` injected slots, so they are templates rather than pool members and must never be added into `cards`. Surfaced by `/stats draft composition` |
-| `decks_with_contents` | — | **Not used by AzothBot.** Deck rows with contents inlined as JSON; consumed by the game / Codex editor |
+| `decks_with_contents` | — | **Not used by AzothBot.** Deck rows with contents inlined as JSON; consumed by the game / Codex editor. Since 2026-12-02 its `updated_at` is the newest of the deck's own and every card, aspect and rite it holds (`2026-12-02_decks_content_updated_at.sql`), so an edit to a card by any command refreshes the game's cached copy of every deck holding it |
 
 **Dropped 2026-09-29** (`2026-09-29_drop_retired_stats_views.sql` in the game repo), unread once the reports were redrawn as images: `run_act_view`, `hero_info_view`, `version_info_view`, `ritual_info_view`, `hero_ritual_view`, `player_turn_habits_view`, `player_link_view`, `player_act_view`, `player_engagement_view`, `player_engagement_actions_view`, `draft_dimension_rates_view`, `draft_embellishment_rates_view`, `draft_rates_view`, `leaderboard_view`. Each definition is still in the migration that created it.
 
@@ -217,15 +217,27 @@ the exposure open through the outer two while looking fixed.
 | `analytics_cutoff()` | The cutoff in one place — currently `9010` (`0.9.10`, raised 2026-09-25). Bump this, not seven WHERE clauses |
 | `combo_numeric(text)` | Safe numeric read of the BigNum-backed combo column; NULL rather than an error |
 | `run_cleared(uuid)` | True when the run beat the **act 3 boss** — the milestone that grants the next ritual. Independent of how the run ended, so a run that cleared act 3 and died in act 4 is still cleared |
-| `bulk_apply(jsonb, text)` | **All-or-nothing bulk insert/update for AzothBot.** See below |
+| `bulk_apply(jsonb)` | **All-or-nothing bulk insert / update / add-to-decks for AzothBot** (one argument since 2026-12-02). See below |
 
-### `bulk_apply(payload jsonb, mode text)`
+### `bulk_apply(payload jsonb)`
 
-Added 2026-08-27 (`db/migrations/2026-08-27_bulk_apply_transactional.sql`). It is
-what makes `/bulk_insert` and `/bulk_update` transactional: the whole payload is
-one statement, so a rejected record rolls every record back. Returns
-`[{table, index, name, before, after}]` — the bot builds its field-diff report
-from `before`/`after`.
+Added 2026-08-27 (`db/migrations/2026-08-27_bulk_apply_transactional.sql`) as
+`bulk_apply(payload, mode)`, one mode per call. **Replaced 2026-12-02**
+(`db/migrations/2026-12-02_bulk_apply_one_file.sql`, which drops the
+two-argument function) by `bulk_apply(payload)`, behind the single
+`/bulk_apply` command: one payload of up to three sections, `insert`
+(`{table: [rows]}`, never an `id`), `update` (`{table: [{id, ...columns}]}`,
+matched by `id` only, never by name; `name` is an ordinary column, `new_name`
+refused, a record of only `id` refused) and `add_to_decks` (`[{id, contents}]`,
+or `{name, contents}` for a deck the same payload inserts), applied in that
+order as one statement, so a rejected record anywhere rolls every record back.
+A deck entry gives `content_id`, or `name` only for a row the same payload
+inserts; existing rows are never looked up by name. Every deck whose contents
+the payload changes has its `updated_at` stamped. Returns
+`[{section, table, index, id, name, before, after}]` (`before` null except on an
+update; an `add_to_decks` record's `after` is
+`{id, name, added: [{content_type, content_id, name}]}`); the bot builds its
+report from those, per `section`.
 
 Three things about it that are load-bearing:
 
@@ -237,7 +249,7 @@ Three things about it that are load-bearing:
   content tables only, no analytics tables. The allowlist lives *only* here; the
   bot deliberately does not keep a copy to drift against. It names `rites`
   (`events` before the rename migration, which rewrites it), so a
-  `/bulk_insert` payload keys Rites as `"rites"`.
+  `/bulk_apply` payload keys Rites as `"rites"`.
 - **Only the columns present in each record are written.** The obvious
   formulation (`insert … select * from jsonb_populate_record(null::t, rec)`)
   names every column, so anything absent from the payload would be set to NULL
@@ -1140,6 +1152,7 @@ popular purely because they're offered more.
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | **`bulk_apply(payload)` replaces `bulk_apply(payload, mode)`** (game repo `2026-12-02_bulk_apply_one_file.sql`, which drops the old function). One payload of `insert` / `update` / `add_to_decks`, updates matched by `id` only, deck `updated_at` stamped on every membership change. **Apply it and deploy the AzothBot build with `/bulk_apply` together**: the old `/bulk_insert` and `/bulk_update` call the dropped function. **`decks_with_contents.updated_at`** is the newest of the deck and its contents (`2026-12-02_decks_content_updated_at.sql`). |
 | 2026-10-12 | **`announcements`** (game repo `2026-10-12_announcements.sql`). **Applied; the table and both policies were in the database on 2026-10-13.** News said by a hero on the game's title screen, one row each: `body` (BBCode, CHECK 1 to 400 characters), `speaker_hero_id` (→ `heroes`, NULL for the default speaker), `starts_at` (default `now()`), `ends_at` (CHECK after `starts_at`), `min_version`, `max_version`, `created_at`, `archived_at` (set to pull a row; the anon policy hides it). Read-only for anon, written with the service key by `/announce`. Which players confirmed which row is **not** in the database (a list of ids on each player's machine), so a row is never edited: pull it and post a new one. Full notes: the game repo's `docs/ANNOUNCEMENTS.md`. |
 | 2026-10-09 | **`card_conversion_view`** (game repo `2026-10-09_card_conversion_view.sql`). **Applied 2026-10-09.** Cards and aspects new players drafted in their first session, with how many of those players came back, and the all-new-player totals on every row. `security_invoker`, service_role only, in `SERVICE_ROLE_ONLY_VIEWS`. Serves `/stats card_conversions`. |
 | 2026-10-06 | **`run_cleared()` survives lost turn rows** (game repo `2026-10-06_run_cleared_lost_turns.sql`). **Not yet applied.** When a run has no act 3 boss turn at all, `run_cleared()` falls back to `games.act_reached >= 4`; a recorded act 3 boss turn still decides. Fixes the two caveat 11b runs that reached act 4 without counting as beating act 3. Signature unchanged, so `/stats player`, `/stats breakdown` and `/stats item` pick it up with no bot change. |

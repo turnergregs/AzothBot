@@ -192,7 +192,7 @@ def test_the_cache_expires(rows, monkeypatch):
 
 
 def test_invalidate_forces_a_reread(rows):
-    """`/bulk_insert` can introduce several novel values at once."""
+    """`/bulk_apply` can introduce several novel values at once."""
     calls = rows({"decks": [{"usage_type": "draft"}]})
     taxonomy.values("deck_usage_types")
     taxonomy.invalidate()

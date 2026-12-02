@@ -13,29 +13,23 @@ from azoth_logic import bulk_apply, bulk_report, content_index, deck_bulk, deck_
 MAX_RENDERED = 12
 
 
-async def _send_bulk_report(interaction, title, total, groups, error_lines,
-                            touched=None, footer=None, empty_note="no detail"):
-    """Reply with what the bulk action actually did.
+async def _send_report(interaction, title, fields, notes=(), touched=None):
+    """Reply with what a bulk action actually did: `fields` as embed fields,
+    `notes` in the footer, and `touched` -- `(row, kind)` pairs -- drawn as one
+    grid image under the last embed.
 
-    `groups` maps (table, name) -> lines. bulk_update passes one entry per
-    RECORD with its field diff; bulk_insert passes one entry per TABLE with a
-    line per new row. Both render as embed fields, which is what keeps a long
-    report readable -- a plain message caps at 2000 characters and a big insert
-    blows past it.
+    Embed fields are what keep a long report readable -- a plain message caps at
+    2000 characters and a big insert blows past it. A big report does not fit in
+    ONE embed either: fields cap at 1024 characters each but the whole embed caps
+    at 6000, and going over is a 400 that loses the entire reply.
+    `pack_fields_into_embeds` splits instead of truncating, because a write
+    report that silently drops rows is worse than a second message.
 
-    A big report does not fit in ONE embed either: fields cap at 1024 characters
-    each but the whole embed caps at 6000, and going over is a 400 that loses the
-    entire reply. `pack_fields_into_embeds` splits instead of truncating, because
-    a write report that silently drops rows is worse than a second message.
-
-    The labelling lives in `bulk_report` rather than here so the tests can reach
-    it -- command bodies are never executed by the suite.
+    The fields and labels are built in `bulk_report` rather than here so the
+    tests can reach them -- command bodies are never executed by the suite.
     """
-    fields = bulk_report.report_fields(groups, empty_note)
-    notes = [n for n in (bulk_report.table_note(groups), footer) if n]
-
-    if error_lines:
-        fields.append((f"Errors ({len(error_lines)})", bulk_report.fit(error_lines), False))
+    fields = list(fields)
+    notes = list(notes)
 
     image = None
     if touched:
@@ -48,17 +42,14 @@ async def _send_bulk_report(interaction, title, total, groups, error_lines,
                 [k for _, k in renderable])
             image = nextcord.File(io.BytesIO(data), filename="updated.png")
             if len(touched) > len(renderable):
-                # Appended, not assigned. It used to overwrite the caller's
-                # footer, which was harmless only because the one caller that
-                # passes a footer never renders.
                 notes.append(f"Showing {len(renderable)} of {len(touched)} updated items.")
         except Exception as e:
             fields.append(("Render", f"⚠️ could not render: {e}", False))
 
     embeds = pack_fields_into_embeds(
         fields,
-        title=f"{title} — {total} record{'' if total == 1 else 's'}",
-        colour=0x2ecc71 if not error_lines else 0xe67e22,
+        title=title,
+        colour=0x2ecc71,
         footer=" · ".join(notes) or None,
     )
 
@@ -83,9 +74,9 @@ async def _download_payload(json_file):
 
 def add_misc_commands(cls):
 
-	@nextcord.slash_command(name="bulk_update", description="Bulk update fields on existing records using a JSON file.", guild_ids=[DEV_GUILD_ID])
-	@safe_interaction(timeout=60, error_message="❌ Failed to bulk update.", require_authorized=True)
-	async def bulk_update_cmd(
+	@nextcord.slash_command(name="bulk_apply", description="Insert, update and add to decks from one JSON file, all or nothing.", guild_ids=[DEV_GUILD_ID])
+	@safe_interaction(timeout=60, error_message="❌ Failed to bulk apply.", require_authorized=True)
+	async def bulk_apply_cmd(
 	    self,
 	    interaction: Interaction,
 	    json_file: nextcord.Attachment = SlashOption(description="Upload a JSON file", required=True)
@@ -94,73 +85,24 @@ def add_misc_commands(cls):
 	    if error:
 	        return error
 
-	    # One RPC, one transaction. A bad record anywhere aborts the whole
-	    # payload, so there is no partial state to report -- either every record
-	    # applied or none did. The call is blocking network I/O; off the loop.
+	    # One RPC, one transaction, for all three sections (insert, update,
+	    # add_to_decks; azoth_logic/bulk_apply.py). A bad record anywhere aborts
+	    # the whole payload, so there is no partial state to report -- either
+	    # every record applied or none did. Blocking network I/O; off the loop.
 	    try:
-	        results = await asyncio.to_thread(bulk_apply.apply, payload, "update")
+	        results = await asyncio.to_thread(bulk_apply.apply, payload)
 	    except bulk_apply.BulkApplyError as e:
 	        return f"❌ Nothing was written — the whole payload was rolled back.\n{e}"
 
-	    changes: dict = {}
-	    touched: list = []
-	    for result in results:
-	        table = result["table"]
-	        # `before` and `after` come back from the function precisely so the
-	        # field diff can still be built here, where the tests can reach it.
-	        changes[(table, result["name"])] = bulk_report.diff(
-	            result["before"] or {}, result["after"])
-	        if table in bulk_report.RENDERABLE:
-	            touched.append((result["after"], bulk_report.RENDERABLE[table]))
-
 	    content_index.invalidate()
 	    taxonomy.invalidate()
-	    await _send_bulk_report(
-	        interaction, "Bulk update", len(results), changes, [],
-	        touched=touched, empty_note="no field changed")
+	    # Updated items are rendered; new ones are not (see bulk_report.apply_report).
+	    fields, notes, touched = bulk_report.apply_report(results)
+	    await _send_report(interaction, bulk_report.apply_title(results), fields, notes,
+	                       touched=touched)
 
 
-	cls.bulk_update_cmd = bulk_update_cmd
-
-
-	@nextcord.slash_command(name="bulk_insert", description="Bulk insert new records using a JSON file.", guild_ids=[DEV_GUILD_ID])
-	@safe_interaction(timeout=60, error_message="❌ Failed to bulk insert.", require_authorized=True)
-	async def bulk_insert_cmd(
-	    self,
-	    interaction: Interaction,
-	    json_file: nextcord.Attachment = SlashOption(description="Upload a JSON file", required=True)
-	):
-	    payload, error = await _download_payload(json_file)
-	    if error:
-	        return error
-
-	    # All-or-nothing, same as /bulk_update. This matters more on insert: a
-	    # half-applied insert used to leave orphan rows that no command could
-	    # remove once the /delete_* commands were retired.
-	    try:
-	        results = await asyncio.to_thread(bulk_apply.apply, payload, "insert")
-	    except bulk_apply.BulkApplyError as e:
-	        return f"❌ Nothing was written — the whole payload was rolled back.\n{e}"
-
-	    created: dict = {}
-	    for result in results:
-	        table = result["table"]
-	        created.setdefault(table, []).append(
-	            bulk_report.summarize_new(table, result["after"]))
-
-	    content_index.invalidate()
-	    taxonomy.invalidate()
-	    # Deliberately NOT rendered. Art is uploaded after an insert, not with
-	    # it, so every card would come back with a hole in the middle -- which
-	    # reads as a broken render rather than as "no art yet". The per-row
-	    # summary flags `no art` instead.
-	    await _send_bulk_report(
-	        interaction, "Bulk insert", len(results),
-	        {(t, ""): lines for t, lines in created.items()}, [],
-	        footer="Art is uploaded separately, so nothing is rendered here.")
-
-
-	cls.bulk_insert_cmd = bulk_insert_cmd
+	cls.bulk_apply_cmd = bulk_apply_cmd
 
 
 	@nextcord.slash_command(name="bulk_add_to_deck", description="Add many existing cards, aspects or rites to decks using a JSON file.", guild_ids=[DEV_GUILD_ID])
@@ -182,10 +124,13 @@ def add_misc_commands(cls):
 	        # A plain reply caps at 2000 characters.
 	        return "❌ Nothing was added.\n" + bulk_report.fit(e.lines, 1900)
 
-	    await _send_bulk_report(
-	        interaction, "Bulk add to deck", sum(len(entry["items"]) for entry in plan),
-	        {("deck_contents", name): lines
-	         for name, lines in deck_bulk.report_lines(plan).items()}, [])
+	    total = sum(len(entry["items"]) for entry in plan)
+	    groups = {("deck_contents", name): lines
+	              for name, lines in deck_bulk.report_lines(plan).items()}
+	    await _send_report(
+	        interaction, f"Bulk add to deck — {total} record{'' if total == 1 else 's'}",
+	        bulk_report.report_fields(groups),
+	        [n for n in (bulk_report.table_note(groups),) if n])
 
 
 	cls.bulk_add_to_deck_cmd = bulk_add_to_deck_cmd
