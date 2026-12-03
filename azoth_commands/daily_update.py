@@ -683,12 +683,19 @@ def _count_runs(games: list[dict]) -> tuple[int, int, int]:
 # 5, so a run beat it when it ended in one of these or reached act 5.
 WIN_RESULTS = ("victory", "no_boss_key")
 WIN_ACT = stats_cards.WIN_ACT
+# A PvP match (game 2026-12-03, docs/PVP_PLAN.md § Records) is a boss rush
+# whose `result` is the match's outcome: `victory` won it, `death` lost it and
+# `draw` drew it. None of them is an act 4 clear, so PvP rows are never wins
+# here, and their results are kept apart in `game_results` (PVP_RESULT_PREFIX).
+PVP = "pvp"
+PVP_RESULT_PREFIX = "pvp "
 
 
 def _beat_win_act(games: list[dict]) -> int:
-    """How many of `games` put the act 4 boss down, however they then ended."""
-    return sum(1 for g in games if g.get("result") in WIN_RESULTS
-               or _to_number(g.get("act_reached")) > WIN_ACT)
+    """How many of `games` put the act 4 boss down, however they then ended.
+    A PvP row never did: its `result` is the match's."""
+    return sum(1 for g in games if g.get("game_type") != PVP
+               and (g.get("result") in WIN_RESULTS or _to_number(g.get("act_reached")) > WIN_ACT))
 
 
 def _act_distribution(games: list[dict]) -> dict[int, int]:
@@ -815,9 +822,13 @@ def _fetch_daily_stats(day: date):
 
     # NULL result on a 0.8.0+ row means the run was abandoned or is still in
     # progress -- it is real data, not a gap. "unknown" implied a defect.
+    # A PvP row's result is the match's (victory / death / draw), keyed apart
+    # so a match won is never read as a run won.
     results = {}
     for g in regular:
         r = g.get("result") or "abandoned / in progress"
+        if g.get("game_type") == PVP:
+            r = PVP_RESULT_PREFIX + r
         results[r] = results.get(r, 0) + 1
 
     # How far runs got, as a distribution over `act_reached`.

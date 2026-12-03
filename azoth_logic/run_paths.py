@@ -44,6 +44,10 @@ from azoth_logic.stats_format import CUTOFF_VERSION
 ACTIVE = timedelta(days=3)       # a player with a run this recent has not stopped
 IN_PROGRESS = timedelta(hours=2) # a resultless last run this recent may still be going
 WINS = {"victory", "no_boss_key"}
+# A PvP row's `result` is its match's (victory / death / draw; game
+# docs/PVP_PLAN.md § Records), never a win. The paths read solo runs only, so
+# none should reach here; acts_beaten refuses one anyway.
+PVP = "pvp"
 WON = 99                         # acts beaten by a win: more than any act
 
 # Node kinds, in the order a row lists them.
@@ -120,7 +124,7 @@ def acts_beaten(game: dict) -> int:
     end there and many new players close the game. `boss_won_act` is the
     highest act whose boss turn the run won, from `turns`
     (`stats.new_player_paths`); without it, a NULL `act_reached` is act 1."""
-    if game.get("result") in WINS:
+    if game.get("result") in WINS and game.get("game_type") != PVP:
         return WON
     return max(int(game.get("act_reached") or 1) - 1, int(game.get("boss_won_act") or 0))
 
