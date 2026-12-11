@@ -43,7 +43,8 @@ from azoth_logic.stats_format import CUTOFF_VERSION
 
 ACTIVE = timedelta(days=3)       # a player with a run this recent has not stopped
 IN_PROGRESS = timedelta(hours=2) # a resultless last run this recent may still be going
-WINS = {"victory", "no_boss_key"}
+# `boss_rush_complete`: a boss rush won (game 2026-12-04, the only mode since).
+WINS = {"victory", "no_boss_key", "boss_rush_complete"}
 # A PvP row's `result` is its match's (victory / death / draw; game
 # docs/PVP_PLAN.md § Records), never a win. The paths read solo runs only, so
 # none should reach here; acts_beaten refuses one anyway.

@@ -681,7 +681,9 @@ def _count_runs(games: list[dict]) -> tuple[int, int, int]:
 # A win (game 2026-11-12): the act 4 boss put down. An act 4 clear with no boss
 # key ends the run in act 4 as `no_boss_key`, and one with a key goes on to act
 # 5, so a run beat it when it ended in one of these or reached act 5.
-WIN_RESULTS = ("victory", "no_boss_key")
+# A boss rush won (game 2026-12-04, the only mode since) ends as
+# `boss_rush_complete`, whatever act its last fight was in.
+WIN_RESULTS = ("victory", "no_boss_key", "boss_rush_complete")
 WIN_ACT = stats_cards.WIN_ACT
 # A PvP match (game 2026-12-03, docs/PVP_PLAN.md § Records) is a boss rush
 # whose `result` is the match's outcome: `victory` won it, `death` lost it and

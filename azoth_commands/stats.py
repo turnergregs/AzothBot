@@ -26,12 +26,14 @@ from azoth_logic import tutorial_steps
 # listed here, so a new one cannot be missed.
 ALL_REPORTS = [
     ("players", "stats_players", {"players": "new"}),
-    ("leaderboard", "stats_leaderboard", {"limit": 10, "hero": None, "players": "all"}),
+    ("leaderboard", "stats_leaderboard", {"limit": 10, "hero": None, "players": "all",
+                                         "mode": "boss_rush"}),
     ("player", "stats_player", {}),     # player filled in at run time
-    ("breakdown by:hero", "stats_breakdown", {"by": "hero", "players": "new"}),
-    ("breakdown by:ritual", "stats_breakdown", {"by": "ritual", "players": "new"}),
-    ("breakdown by:version", "stats_breakdown", {"by": "version", "players": "new"}),
-    ("bosses", "stats_bosses", {"players": "new"}),
+    ("breakdown by:hero", "stats_breakdown", {"by": "hero", "players": "new", "mode": "boss_rush"}),
+    ("breakdown by:ritual", "stats_breakdown", {"by": "ritual", "players": "new", "mode": "boss_rush"}),
+    ("breakdown by:version", "stats_breakdown", {"by": "version", "players": "new",
+                                                "mode": "boss_rush"}),
+    ("bosses", "stats_bosses", {"players": "new", "mode": "boss_rush", "fights": "all"}),
     ("links", "stats_links", {"players": "new"}),
     ("surveys", "stats_surveys", {"players": "players"}),
     ("surveys_histograms", "stats_surveys_histograms", {"players": "players"}),
@@ -375,17 +377,23 @@ def add_stats_commands(cls):
             default="all",
             choices={label: key for key, label in stats_cards.COHORT_LABELS.items()},
         ),
+        mode: str = SlashOption(
+            description="Which runs to count (default: boss rush)",
+            required=False,
+            default="boss_rush",
+            choices={label: key for key, label in stats_cards.MODE_LABELS.items()},
+        ),
     ):
         try:
             rows = fetch_all("leaderboard_best_view")
         except SupabaseError as e:
             return _read_failed(e, "leaderboard_best_view", "2026-09-29_leaderboard_best_view.sql")
         wanted = stats_cards.COHORTS[players]
-        rows = [r for r in rows if r.get("cohort") in wanted]
+        rows = [r for r in rows if r.get("cohort") in wanted and stats_cards.in_mode(r, mode)]
         if not stats_cards.leaderboard_rows(rows, hero):
             return "❌ No runs to rank" + (f" with {hero}." if hero else ".")
 
-        population = stats_cards.COHORT_LABELS[players]
+        population = stats_cards.population(players, True, mode)
         await _send_card(interaction,
                          stats_cards.leaderboard_card(rows, population, hero, limit),
                          "leaderboard.png", colour=0xF1C40F)
@@ -446,6 +454,12 @@ def add_stats_commands(cls):
             default="new",
             choices={label: key for key, label in stats_cards.COHORT_LABELS.items()},
         ),
+        mode: str = SlashOption(
+            description="Which runs to count (default: boss rush)",
+            required=False,
+            default="boss_rush",
+            choices={label: key for key, label in stats_cards.MODE_LABELS.items()},
+        ),
     ):
         try:
             rows = fetch_all("breakdown_view", filters={"dimension": by})
@@ -453,11 +467,12 @@ def add_stats_commands(cls):
             return _read_failed(e, "breakdown_view", "2026-09-28_breakdown_view.sql")
 
         rows, filtered = stats_cards.select_cohort(
-            rows, players, ("dimension", "grp", "furthest_act"), stats_cards.BREAKDOWN_COUNTS)
+            rows, players, ("dimension", "grp", "furthest_act"), stats_cards.BREAKDOWN_COUNTS,
+            where=lambda r: stats_cards.in_mode(r, mode))
         if not stats_cards.breakdown_groups(rows, by):
             return "❌ No runs recorded for these players yet."
 
-        population = stats_cards.COHORT_LABELS[players] if filtered else "Everyone"
+        population = stats_cards.population(players, filtered, mode)
         await _send_card(interaction, stats_cards.breakdown_card(rows, by, population),
                          f"breakdown_{by}.png", colour=0xE67E22)
 
@@ -546,6 +561,18 @@ def add_stats_commands(cls):
             default="new",
             choices={label: key for key, label in stats_cards.COHORT_LABELS.items()},
         ),
+        mode: str = SlashOption(
+            description="Which runs to count (default: boss rush)",
+            required=False,
+            default="boss_rush",
+            choices={label: key for key, label in stats_cards.MODE_LABELS.items()},
+        ),
+        fights: str = SlashOption(
+            description="Which boss rush fights to count (default: all)",
+            required=False,
+            default="all",
+            choices={label: key for key, label in stats_cards.FIGHT_KIND_LABELS.items()},
+        ),
     ):
         try:
             rows = fetch_all("boss_fight_view")
@@ -555,9 +582,12 @@ def add_stats_commands(cls):
         if not rows:
             return "❌ No bosses found."
 
-        rows, filtered = stats_cards.select_cohort(rows, players, "boss",
-                                                   stats_cards.BOSS_COUNTS)
-        population = stats_cards.COHORT_LABELS[players] if filtered else "Everyone"
+        rows, filtered = stats_cards.select_cohort(
+            rows, players, "boss", stats_cards.BOSS_COUNTS,
+            where=lambda r: stats_cards.in_mode(r, mode) and stats_cards.in_kind(r, fights))
+        population = stats_cards.population(players, filtered, mode)
+        if fights != "all":
+            population += f" · {stats_cards.FIGHT_KIND_LABELS[fights]}"
         await _send_card(interaction, stats_cards.bosses_card(rows, population), "bosses.png",
                          colour=0xC0392B)
 
@@ -805,7 +835,11 @@ def add_stats_commands(cls):
             return ("❌ No turn scoreboards recorded yet. These columns postdate "
                     "`0.9.1`, so runs played before that build carry none.")
 
-        embed = nextcord.Embed(title="Turn scoreboard", colour=0xE91E63)
+        # A boss rush (the only mode since 2026-12-04) has no regular turns, so
+        # no scoreboard: every row here is a classic run's.
+        embed = nextcord.Embed(title="Turn scoreboard (classic runs)", colour=0xE91E63,
+                               description="Boss rush runs have no regular turns, so none "
+                                           "are counted here.")
         embed.add_field(name="Threshold hit rate", inline=False,
                         value=sf.scoreboard_hits(records))
         embed.add_field(name="Average count / threshold", inline=False,

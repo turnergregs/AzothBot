@@ -588,10 +588,10 @@ NULL) and post a new one. Pulling and listing are still done in the dashboard.
 | Command | Access | Parameters |
 |---|---|---|
 | `/stats players` | — | `players?` (New playtesters / Everyone but us / Everyone, default New playtesters). Who is playing and where their time goes, drawn as an image. Replaced `/stats active_players` and `/stats engagement` 2026-09-28 |
-| `/stats leaderboard` | — | `limit?` (default 10, max 25), `hero?`*, `players?` (default Everyone). Each player's best run, ranked, drawn as an image. `player:` and `version:` were dropped 2026-09-29 |
+| `/stats leaderboard` | — | `limit?` (default 10, max 25), `hero?`*, `players?` (default Everyone), `mode?` (Boss Rush / Classic runs / Both modes, default Boss Rush, game 2026-12-11). Each player's best run, ranked, drawn as an image. `player:` and `version:` were dropped 2026-09-29 |
 | `/stats player` | — | `player`*. One player's profile, drawn as an image: runs, wins (beat act 4), best combo and time; a bar per hero split by furthest act; most drafted and what they made in the Codex; their survey answers and newest comments |
-| `/stats breakdown` | — | `by`* (hero / ritual / version), `players?` (New playtesters / Everyone but us / Everyone, default New playtesters). Drawn as an image. Replaced `/stats hero` and `/stats version`, then `/stats habits`, 2026-09-28 |
-| `/stats bosses` | — | `players?` (New playtesters / Everyone but us / Everyone, default New playtesters). Every boss's win rate by act, drawn as an image |
+| `/stats breakdown` | — | `by`* (hero / ritual / version), `players?` (New playtesters / Everyone but us / Everyone, default New playtesters), `mode?` (default Boss Rush). Drawn as an image. Replaced `/stats hero` and `/stats version`, then `/stats habits`, 2026-09-28 |
+| `/stats bosses` | — | `players?` (New playtesters / Everyone but us / Everyone, default New playtesters), `mode?` (default Boss Rush), `fights?` (All fights / Combat and final / Elites, default All). Every boss's win rate by act, drawn as an image |
 | `/stats links` | — | `players?` (default New playtesters). Links per regular and boss turn, link types (one-card links their own row) and average length by type. Image |
 | `/stats surveys` | — | `players?` (default Everyone but us). In-game survey answers: response rate by screen, then a donut per question. A wide image (two card-widths) |
 | `/stats surveys_histograms` | — | `players?` (default Everyone but us). The same answers for trends, every question a smoothed distribution: "I understood how to play" a curve per run, run / fight fun and visuals / UI overlapping, run and fight difficulty summed. A square image, three charts across |

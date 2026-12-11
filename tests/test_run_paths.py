@@ -37,6 +37,11 @@ def test_acts_beaten_is_the_act_before_the_one_a_run_ended_in():
     assert rp.acts_beaten({"act_reached": 4, "result": "no_boss_key"}) == rp.WON
 
 
+def test_a_boss_rush_won_beat_every_act():
+    """game 2026-12-04: a boss rush won ends as boss_rush_complete."""
+    assert rp.acts_beaten({"act_reached": 4, "result": "boss_rush_complete"}) == rp.WON
+
+
 def test_a_run_closed_before_its_first_save_beat_nothing():
     """act_reached is NULL until the first save: that run is in act 1."""
     assert rp.acts_beaten({"act_reached": None, "result": None}) == 0

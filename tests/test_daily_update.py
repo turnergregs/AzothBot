@@ -1103,6 +1103,15 @@ def test_the_strip_counts_the_days_act_4_wins():
     assert strip.cleared == 1 and sum(strip.acts.values()) == 11
 
 
+def test_a_boss_rush_won_is_a_win_and_a_pvp_victory_is_not():
+    """game 2026-12-04: boss rush is the only mode and a win ends as
+    boss_rush_complete, in act 4 like a death at its last fight."""
+    games = [{"result": "boss_rush_complete", "act_reached": 4, "game_type": "solo"},
+             {"result": "death", "act_reached": 4, "game_type": "solo"},
+             {"result": "victory", "act_reached": 1, "game_type": "pvp"}]
+    assert du._beat_win_act(games) == 1
+
+
 def test_one_day_flags_nothing():
     """A digest, not a verdict: one day is too little for a red or blue flag."""
     assert not any(getattr(b, "marker", "") for b in _daily().blocks)

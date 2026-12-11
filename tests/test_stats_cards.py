@@ -231,6 +231,64 @@ def test_a_view_without_cohorts_counts_everyone_and_says_so():
     assert not filtered and rows[0]["wins"] == 1
 
 
+# --- Boss rush and classic (game 2026-12-11) ------------------------------------
+
+MODE_ROWS = [
+    {"boss": "Veln", "act": 2, "cohort": "new", "mode": "boss_rush", "kind": "combat",
+     "fights": 4, "wins": 3, "losses": 1, "unfinished": 0},
+    {"boss": "Veln", "act": 2, "cohort": "new", "mode": "boss_rush", "kind": "elite",
+     "fights": 2, "wins": 0, "losses": 2, "unfinished": 0},
+    {"boss": "Veln", "act": 2, "cohort": "new", "mode": "classic", "kind": "classic",
+     "fights": 10, "wins": 5, "losses": 5, "unfinished": 0},
+    {"boss": "Griv", "act": 1, "cohort": "new", "mode": "classic", "kind": "classic",
+     "fights": 3, "wins": 3, "losses": 0, "unfinished": 0},
+]
+
+
+def _mode(rows, mode, kind="all"):
+    merged, _ = cards.select_cohort(
+        rows, "new", "boss", cards.BOSS_COUNTS,
+        where=lambda r: cards.in_mode(r, mode) and cards.in_kind(r, kind))
+    return _by(merged)
+
+
+def test_boss_rush_counts_only_boss_rush_fights():
+    assert _mode(MODE_ROWS, "boss_rush")["Veln"]["fights"] == 6
+
+
+def test_classic_keeps_the_old_runs():
+    assert _mode(MODE_ROWS, "classic")["Veln"]["fights"] == 10
+
+
+def test_both_modes_add_up_to_what_the_view_held_before():
+    assert _mode(MODE_ROWS, "all")["Veln"]["fights"] == 16
+
+
+def test_a_boss_met_only_in_classic_is_listed_zeroed_in_boss_rush():
+    """Kept, as a boss only developers fought is: not missing, just unfought."""
+    griv = _mode(MODE_ROWS, "boss_rush")["Griv"]
+    assert griv["fights"] == 0 and griv["act"] == 1
+
+
+def test_elites_count_apart_from_combat():
+    assert _mode(MODE_ROWS, "boss_rush", "elite")["Veln"]["fights"] == 2
+    assert _mode(MODE_ROWS, "boss_rush", "combat")["Veln"]["fights"] == 4
+
+
+def test_a_view_from_before_modes_counts_in_every_mode():
+    old = [{k: v for k, v in r.items() if k not in ("mode", "kind")} for r in MODE_ROWS[:1]]
+    assert _mode(old, "boss_rush", "elite")["Veln"]["fights"] == 4
+
+
+def test_merged_rows_carry_no_mode_or_kind():
+    assert "mode" not in _mode(MODE_ROWS, "all")["Veln"]
+
+
+def test_the_header_names_the_mode():
+    assert cards.population("new", True, "classic") == "New playtesters · Classic runs"
+    assert cards.population("new", False) == "Everyone"
+
+
 def test_the_card_names_whose_fights_it_shows():
     assert cards.bosses_card(BOSSES, "New playtesters").subtitle.startswith("New playtesters")
 

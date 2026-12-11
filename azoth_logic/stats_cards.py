@@ -44,9 +44,54 @@ WIN_ACT = 4
 BEAT_WIN_ACT = f"Beat act {WIN_ACT}"
 
 
-def select_cohort(rows: list, key: str, merge_on, counts: tuple):
+# Which runs a report counts (game repo, 2026-12-11:
+# db/migrations/2026-12-11_boss_rush_reporting.sql). Boss rush is the only mode
+# since 2026-12-04; every run before it is `classic` and is kept, one option
+# away. A row from a view older than the migration has no `mode` and counts in
+# every choice, so a report reads the same before and after it is applied.
+MODES = {
+    "boss_rush": {"boss_rush"},
+    "classic": {"classic"},
+    "all": {"boss_rush", "classic"},
+}
+MODE_LABELS = {
+    "boss_rush": "Boss Rush",
+    "classic": "Classic runs",
+    "all": "Both modes",
+}
+# A boss rush fight's kind (boss_fight_view `kind`): which fights a boss report
+# counts. An elite is the next act's boss met early with the harder fight, so
+# pooled with its combat fights it reads as a harder boss than it is.
+FIGHT_KINDS = {
+    "all": None,
+    "combat": {"combat", "final", "classic"},
+    "elite": {"elite"},
+}
+FIGHT_KIND_LABELS = {"all": "All fights", "combat": "Combat and final", "elite": "Elites"}
+
+
+def in_mode(row: dict, mode: str) -> bool:
+    """Whether `row` is one of the runs `mode` (a MODES key) counts."""
+    return row.get("mode") is None or row.get("mode") in MODES[mode]
+
+
+def in_kind(row: dict, kind: str) -> bool:
+    """Whether `row` is one of the fights `kind` (a FIGHT_KINDS key) counts."""
+    wanted = FIGHT_KINDS[kind]
+    return wanted is None or row.get("kind") is None or row.get("kind") in wanted
+
+
+def population(cohort_key: str, filtered: bool, mode: str | None = None) -> str:
+    """A report's header line for who and which runs it counts."""
+    who = COHORT_LABELS[cohort_key] if filtered else "Everyone"
+    return f"{who} · {MODE_LABELS[mode]}" if mode else who
+
+
+def select_cohort(rows: list, key: str, merge_on, counts: tuple, where=None):
     """`(merged_rows, filtered)`: one row per `merge_on` (a column, or a tuple
-    of columns), with the `counts` columns summed over the cohorts `key` names.
+    of columns), with the `counts` columns summed over the cohorts `key` names
+    and, when `where` is given, over the rows it accepts (a mode, a kind of
+    fight); the entities of the rows it turns away are still listed, zeroed.
 
     Every entity that appears in ANY row is kept, zeroed if none of its rows
     are in the cohort: a boss fought only by developers is still a boss the new
@@ -64,10 +109,11 @@ def select_cohort(rows: list, key: str, merge_on, counts: tuple):
         ident = tuple(row.get(c) for c in columns)
         entry = merged.get(ident)
         if entry is None:
-            entry = {k: v for k, v in row.items() if k != "cohort" and k not in counts}
+            entry = {k: v for k, v in row.items()
+                     if k not in ("cohort", "mode", "kind") and k not in counts}
             entry.update({c: 0 for c in counts})
             merged[ident] = entry
-        if not filtered or row.get("cohort") in wanted:
+        if (not filtered or row.get("cohort") in wanted) and (where is None or where(row)):
             for c in counts:
                 entry[c] += int(row.get(c) or 0)
     return list(merged.values()), filtered
