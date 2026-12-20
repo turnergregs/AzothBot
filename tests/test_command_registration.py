@@ -149,7 +149,11 @@ def test_the_generic_lookup_commands_exist():
                                   "draft_pool", "draft_rates",
                                   # One /bulk_apply since 2026-12-02; the function
                                   # they called is dropped, so an alias would fail.
-                                  "bulk_insert", "bulk_update"])
+                                  "bulk_insert", "bulk_update",
+                                  # One pool deck per item since 2026-12-20: /place
+                                  # and /remove (azoth_logic/placement.py).
+                                  "add_to_deck", "remove_from_deck", "bulk_add_to_deck",
+                                  "stage", "merge_staging"])
 def test_superseded_commands_are_gone(gone):
     """Names retired on 2026-08-26, plus later renames and merges.
 
@@ -207,11 +211,11 @@ def test_postpone_stays_hidden():
     assert "postpone" not in _registered_command_names()
 
 
-@pytest.mark.parametrize("rebuilt", ["stage", "merge_staging"])
-def test_the_staging_commands_are_back(rebuilt):
-    """Hidden with `/postpone`, rebuilt 2026-10-13 with no deck ids
-    (azoth_logic/deck_staging.py, tests/test_deck_staging.py)."""
-    assert rebuilt in _registered_command_names()
+@pytest.mark.parametrize("command", ["place", "remove"])
+def test_the_placement_commands_exist(command):
+    """`/place` and `/remove` replaced the deck-at-a-time commands and the
+    staging pair 2026-12-20 (azoth_logic/placement.py, tests/test_placement.py)."""
+    assert command in _registered_command_names()
 
 
 # ---------------------------------------------------------------------------

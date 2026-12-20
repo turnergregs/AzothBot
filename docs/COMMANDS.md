@@ -58,11 +58,11 @@ which is exactly what the game does: it reaches all of its content through
 is read alongside the index, cached in the same snapshot, and costs ~0.4s per
 refresh.
 
-- **`/add_to_deck` is deliberately NOT filtered.** Adding a card to a deck is
-  what makes it live, so that picker still offers every row — it is the way
-  back, and the only one, since the `/delete_*` commands were retired.
+- **`/place` is deliberately NOT filtered.** Placing an item in a deck is
+  what makes it live, so its item picker still offers every row — it is the
+  way back, and the only one, since the `/delete_*` commands were retired.
 - **A retired item does not read as missing.** Pasting its ref into `/show`
-  answers *"X is not in any active deck… add it to a deck to bring it back"*,
+  answers *"X is not in any active deck… put it in a deck with `/place` to bring it back"*,
   not "could not find" — which for a row that plainly exists would read as data
   loss.
 - **If the deck read fails, nothing is filtered.** An empty live set means "the
@@ -230,12 +230,12 @@ snapshot in `assets/game_data/` (game repo,
 `soft_delete_record` — and went with the others for consistency. **Archiving a
 deck is still possible:** `/update_deck` takes an `archived` parameter.
 
-**To retire content, pull it from the every unarchived deck** with
-`/remove_from_deck`. That is what the balance workflow was for; it leaves the
-row intact and recoverable, and since 2026-08-28 it also **hides the item from
-every lookup command** — see [Only live content is
-findable](#-only-live-content-is-findable). Removing from the last live deck is
-now the closest thing to a delete, and `/add_to_deck` undoes it.
+**To retire content, take it out of the game** with `/remove` (every pool
+deck at once, since 2026-12-20). It leaves the row intact and recoverable, and
+since 2026-08-28 a row in no live deck is also **hidden from every lookup
+command** — see [Only live content is
+findable](#-only-live-content-is-findable). That is the closest thing to a
+delete, and `/place` undoes it.
 
 Restoring a real delete command means deciding what "delete" should mean first:
 the honest version adds `archived_at` to the three content tables and switches
@@ -260,7 +260,7 @@ column, since the column still does not exist.
 type. Unarchived only — 20 of the 28 rows are archived, and a list that is
 two-thirds dead content is not one you can scan; `/show_deck` still opens an
 archived deck by name. The **id** is shown because it is the thing you cannot get
-anywhere else and the thing that keeps mattering: `/stage` and `/merge_staging`
+anywhere else and the thing that keeps mattering: the old staging commands
 were parked until they were rebuilt without them, precisely because they pinned
 ids that had since moved.
 
@@ -272,109 +272,79 @@ database. The six taxonomy tables were dropped 2026-08-27 — see
 column. `deck_contents` carries the type per row, so a deck holds anything and
 there was nothing left for a deck-level type to mean.
 
-The deck pickers on `/create_card`, `/create_aspect` and `/create_rite` used to
-narrow by that column and now list **every unarchived deck**.
+The create commands (`/create_card`, `/create_aspect`, `/create_rite`) have no
+deck option since 2026-12-20: a new row is in no deck until `/place` puts it in
+one.
 
-### Deck curation
+### Deck curation: one pool deck per item
+
+Rebuilt 2026-12-20 (`azoth_logic/placement.py`). With a dozen content packs,
+"which deck" became "which pack", and the deck-at-a-time commands made you pick
+it right or track it down: Twofold (aspect 216) went into the Base Draft Deck
+with no pack copy, so it was dealt before aspects were taught.
 
 | Command | Access | Parameters |
 |---|---|---|
-| `/add_to_deck` | 🔒 | `deck_name`*, `item_name`*, `quantity?` |
-| `/remove_from_deck` | 🔒 | `deck_name`*, `item_name`*, `quantity?` |
-| `/stage` | 🔒 | `item_name`* — pulls every copy of one item out of the live decks that deal it, into the Staging deck |
-| `/merge_staging` | 🔒 | `preview?` (default false) — moves everything in the Staging deck into the live decks that deal it |
+| `/place` | 🔒 | `item_name`* (every row, live or not), `deck`* (Base, Staging or a pack), `confirm_base?` |
+| `/remove` | 🔒 | `item_name`* (live items) — out of every pool deck |
 
-**Always pick items from autocomplete.** Typed names fall back to a first-match
-lookup across content types and can resolve to the wrong item — see
-[ARCHITECTURE.md § Deck membership](ARCHITECTURE.md#deck-membership).
+**Every card, aspect and Rite the game deals is in exactly one pool deck:**
+
+- **Base**: the unarchived base deck of the usage type that deals its kind,
+  `draft` for cards and aspects, `weighted` for Rites. Dealt in every run, the
+  tutorial's first included.
+- **A pack**: an unarchived `pack` deck, a lesson's or a content pack's. The
+  game holds it back until the player has the pack, then adds it to the pool
+  (game repo, docs/ONBOARDING_PLAN.md § Pack decks).
+- **Staging**: the unarchived `staging` deck. Every build downloads it, none
+  deals it: content uploaded ahead of its release.
+
+Decks are found by usage type, never by id. Starter, curse and custom decks are
+not pool decks: neither command touches them, and both replies name them when
+they still hold the item.
+
+**`/place`** makes `deck` the item's only pool deck: it adds the item there,
+then removes it from every other pool deck (Base included, so a pack item's old
+base copy goes too) in one request. Add first, so it is never out of the game
+halfway; a failure between the two leaves it in both, and running `/place`
+again finishes. The item picker lists **every row, live or not**: `/place` is
+the way back for retired content, the only one since the `/delete_*` commands
+went. The `deck` picker lists Base, Staging and each live pack with what it
+holds.
+
+**Base refuses what a lesson teaches**: an aspect, a Rite, a weapon (the
+`Weapon` property) or a card that grants XP (a combo resource anywhere in its
+actions or triggers) is dealt before its lesson in Base, so `/place` refuses it
+there unless `confirm_base` is set, and names the pack holding the most of its
+kind. This mirrors the game's `OnboardingRules.required_systems`, which the
+game skips once pack decks exist.
+
+**`/remove`** takes the item out of every pool deck: Base, any pack and
+Staging, one request. Its picker lists live items only. The reply names the
+decks it left, so `/place` can put it back.
+
+**Why no base copies.** The base decks used to hold a copy of every pack item
+for builds from before onboarding, which read no `pack` deck. Those builds are
+no longer played (every game in the ten days before 2026-12-20 was 0.16.1 or
+later), and the copy is what made a missing pack copy invisible. About 200
+items still have one from before; `/place` drops it when it moves one, and a
+one-time cleanup of the rest is still to do.
+
+**Replaced 2026-12-20:** `/add_to_deck`, `/remove_from_deck`,
+`/bulk_add_to_deck` (`/bulk_apply`'s `add_to_decks` covers it), `/stage` and
+`/merge_staging` (`/place deck:Staging`, then `/place` into the release's
+deck). `/merge_staging` sent every aspect to the deck holding the most
+aspects, which was always Base, and `/stage` left pack copies where they were,
+so a staged pack item was still dealt. The create commands' `deck` and
+`quantity` options went too: a new row is in no deck until it is placed.
 
 **A deck name means the live deck** (2026-11-13). Deck names are not unique:
 every pack deck has an archived draft twin of the same name. Every command
 that takes a deck by name resolves it through `supabase_helpers.pick_deck`:
 the one unarchived deck with that name, never an archived twin. Two live decks
-sharing a name are refused with both ids rather than guessed. `/add_to_deck`,
-`/remove_from_deck`, `/bulk_add_to_deck` and the create commands' `deck` option
-never write to an archived deck; they say it is archived and point at
-`/update_deck`. `/update_deck`, `/show_deck`, `/render_deck` and `/render_hand`
-take an archived deck when no live one has the name, so it can be read or
-unarchived. Before this, each took the first row the name matched, and
-`/add_to_deck Compost` put a new aspect into the archived Compost deck, which
-the game never loads.
-
-### `/merge_staging`: the release step for staged content
-
-Cards, aspects and rites for the next release are uploaded early into the
-**Staging** deck (`/bulk_apply`, whose `add_to_decks` can put the new rows
-into Staging in the same file, or `/bulk_add_to_deck` afterwards). Every build
-downloads that deck and none deals from it. `/merge_staging` empties it into the
-live decks, and **from then on every build deals those items**, the older ones
-included: run it with the release, not before.
-
-`preview:true` replies with where each item would go and writes nothing. Run it
-first.
-
-**No deck ids, and no options naming a deck.** The decks are found each time
-(`azoth_logic/deck_staging.py`):
-
-- **Staging** is the unarchived base deck whose usage type is `staging`. None, or
-  more than one, is refused.
-- **A staged item goes to the unarchived base deck that already holds the most
-  of its kind**, among the decks of the usage type that deals that kind:
-
-| Kind | Decks considered |
-|---|---|
-| aspect | `draft` |
-| combo card (a card with no valence *and* no element) | `draft` |
-| any other card | `draft` |
-| rite | `weighted` |
-
-So aspects join the deck the aspects are in, and a deck being renamed,
-renumbered or replaced needs no change here. A starter, curse, custom or
-archived deck is never a destination, however much it holds.
-
-**What it refuses, before writing anything**, listing every problem at once:
-
-- a kind no deck holds yet (put one in its deck with `/add_to_deck` first);
-- two decks tied for a kind;
-- a staged row naming a deleted item (`deck_contents.content_id` has no foreign
-  key).
-
-To send staged items somewhere this would not, such as a new deck, use
-`/bulk_add_to_deck` and `/remove_from_deck` instead.
-
-**Rows move; they are not copied.** Each destination deck is one `UPDATE` of
-`deck_contents.deck_id`, filtered to rows still in Staging, so an item is in
-exactly one deck at every moment and `position` (the order within the deck it
-left) is cleared. The destinations are separate requests, because PostgREST has
-no transaction across them: if one fails the reply names the decks that already
-received theirs, the rest is still in Staging, and running the command again
-moves it. `updated_at` is stamped on Staging and every deck that received
-something.
-
-### `/stage`: one item out of the live decks
-
-The other direction, one item at a time: a holding place for content being
-reworked. Every copy of the item leaves the decks that deal it and lands in
-Staging, where every build still downloads it and none deals it. **Every build
-stops dealing it at once.**
-
-- **Which decks it empties:** the ones `/merge_staging` would consider for the
-  item, the unarchived base decks of the usage type that deals its kind (table
-  above). A copy in any other deck, a starter or curse deck say, **stays**, and
-  the reply names those decks: the item is still dealt from them.
-- **An item no such deck holds** gets one copy added to Staging, so new content
-  can be staged by name. If Staging already holds it, nothing changes and the
-  reply says so.
-- **The picker lists every row**, live or not, like `/add_to_deck`'s. A typed
-  name has to match exactly one card, aspect or rite; one matching several is
-  refused rather than taking the first.
-- **Rows move**, as in `/merge_staging`: one `UPDATE` per deck the item leaves.
-
-**`/stage` then `/merge_staging` is not a round trip for one item.**
-`/merge_staging` empties *all* of Staging, the next release's content included,
-and sends each item to the deck holding the most of its kind, which is not
-necessarily the deck it was staged out of. To put one item back while other
-content waits in Staging, use `/add_to_deck` and `/remove_from_deck`.
+sharing a name are refused with both ids rather than guessed. `/update_deck`,
+`/show_deck`, `/render_deck` and `/render_hand` take an archived deck when no
+live one has the name, so it can be read or unarchived.
 
 ### Hidden 2026-08-27: `/postpone`
 
@@ -383,16 +353,12 @@ The last of the **balance workflow** is commented out in
 item from all active base draft decks and moved them into the "Removed" decks.
 Used when benching content.
 
-`/stage` and `/merge_staging` were hidden with it and **rebuilt 2026-10-13**
-(above). The versions they replaced pinned deck ids (`21` Staging, `22`, `20`,
-`3`), sent aspects to a constant named `ASPECT_DECK_ID` that had become a
-different deck, and deleted each row from one deck before inserting it in
-another, one request per copy.
+`/stage` and `/merge_staging` were hidden with it, rebuilt 2026-10-13 without
+deck ids, and replaced by `/place` and `/remove` 2026-12-20 (above).
 
 ⚠️ **Do not simply uncomment it.** `/postpone` hardcodes the "Removed" decks'
-ids (`26`, `27`) and deletes before it inserts. Derive the decks from
-`type`/`usage_type` and move the rows, the way the other two now do, before
-restoring it.
+ids (`26`, `27`) and deletes before it inserts. Benching is `/place
+deck:Staging` or `/remove` now, so it can simply be deleted.
 
 The body must stay **commented**, not merely unattached:
 `tests/test_command_registration.py` fails a command that a module defines but
@@ -443,11 +409,15 @@ straight back.
   "insert": {"cards": [{"name": "Brand New Card", "...": "..."}]},
   "update": {"cards": [{"id": 89, "text": "Draw 2"}],
              "aspects": [{"id": 412, "name": "Renamed"}]},
-  "add_to_decks": [{"id": 3, "contents": [
+  "add_to_decks": [{"id": <pack deck id>, "contents": [
       {"content_type": "card", "name": "Brand New Card"},
       {"content_type": "aspect", "content_id": 412}]}]
 }
 ```
+
+`<pack deck id>` is a placeholder for the deck chosen for the content
+(`/decks` lists the ids). There is no default deck: see
+[Deck curation](#deck-curation-one-pool-deck-per-item).
 
 - **`insert`**: new rows keyed by table. A record never carries `id`; the
   database assigns it. A new deck's `contents` may name rows the same file
@@ -457,9 +427,23 @@ straight back.
   partial update); `name` is an ordinary column, so setting it renames.
   `new_name` is refused, and so is a record with nothing but `id`.
 - **`add_to_decks`**: a list of `{id, contents}` adding to existing live decks
-  (`{name, contents}` only for a deck the same file inserts).
+  (`{name, contents}` only for a deck the same file inserts). A new card,
+  aspect or rite may instead carry its own `"add_to_decks": [<deck id>, ...]`,
+  turned into this section before the call (docs/CONTENT_PIPELINE.md §
+  `add_to_decks`), so rows bound for different decks share one file.
 - A deck entry gives `content_id`, or `name` only for a row the same file
   inserts. Existing rows are never looked up by name.
+- **One pool deck per item** (2026-12-20, [Deck curation](#deck-curation-one-pool-deck-per-item)):
+  before the call, the file is refused if it puts an item in two pool decks
+  (Base, a pack, Staging), puts an existing item in a pool deck when it already
+  is in one (use `/place` to move it), or puts an aspect, Rite, weapon or XP
+  card in Base without `"base_only": true` on the inserted row or the deck
+  entry. Every problem is listed at once. `base_only` is not a column; it is
+  stripped before the call. This is the one check that reads the database
+  first, and only when the file puts something in a deck: the `add_to_decks`
+  section (rows' own decks included), a new pool deck's `contents`, and
+  inserted `deck_contents` rows. An update that moves a `deck_contents` row is
+  not checked.
 
 A file keyed by table at the top level (the old shape) is refused with a
 message saying to put its records under `insert` or `update`.
@@ -819,8 +803,8 @@ loudly rather than posting nothing.
 `/decks`, `/show_deck`, `/render_deck`, `/render_hand`, `/cache status`, and all
 of `/stats`.
 
-**Authorized users only:** every `create_*` and `update_*`, `/add_to_deck`,
-`/remove_from_deck`, `/bulk_add_to_deck`, `/stage`, `/merge_staging`, `/cache clear`, `/bulk_apply`, `/announce`, `/daily_update`, `/daily_update_repost`, `/daily_reports`, `/live_reports`.
+**Authorized users only:** every `create_*` and `update_*`, `/place`,
+`/remove`, `/cache clear`, `/bulk_apply`, `/announce`, `/daily_update`, `/daily_update_repost`, `/daily_reports`, `/live_reports`.
 
 **Removed 2026-08-26:** all 10 commands for the two retired content types, along with their
 modules. Both content types are retired — see [AZOTH.md](AZOTH.md#ritual-means-two-different-things-one-of-them-is-dead).
@@ -840,6 +824,11 @@ modules. Both content types are retired — see [AZOTH.md](AZOTH.md#ritual-means
 **Hidden 2026-08-27:** `/postpone` — commented out in
 `azoth_commands/decks.py`, see [Deck curation](#hidden-2026-08-27-postpone).
 `/stage` and `/merge_staging` were hidden with it and rebuilt 2026-10-13.
+
+**Replaced 2026-12-20:** `/add_to_deck`, `/remove_from_deck`,
+`/bulk_add_to_deck`, `/stage` and `/merge_staging` → `/place` and `/remove`
+(see [Deck curation](#deck-curation-one-pool-deck-per-item)). The old names are
+asserted gone in `tests/test_command_registration.py`.
 
 **Retired 2026-08-26:** all `/*_hero` commands. `heroes.py` is deliberately not
 attached in `azoth_commands/__init__.py` — see

@@ -65,7 +65,7 @@ azoth_commands/
   content.py              /show and /render, across all content types
   search.py               /search
   heroes.py               RETIRED -- attacher deliberately not called
-  misc.py                 bulk_apply / bulk_add_to_deck
+  misc.py                 bulk_apply
   stats.py                /stats subcommands
   daily_update.py         Scheduled reports + background task
 
@@ -199,7 +199,7 @@ ones that bite most often:
 - Filter `version_key(version) >= analytics_cutoff()` — `0.9.0` since
   2026-08-28. Everything earlier is a different dataset.
 - Content lookups are scoped to LIVE content — in an unarchived deck. See
-  `content_index` § Liveness; `/add_to_deck` is the deliberate exception.
+  `content_index` § Liveness; `/place`'s item picker is the deliberate exception.
 - Never `avg()` a combo. It is an exponentially growing BigNum stored as `text`.
   Use `turn_nodes.combo_log10`.
 - `no_boss_key` counts as a **win**, alongside `victory`.
@@ -252,11 +252,10 @@ real `turns` data. There is no CI. See `docs/TESTING.md` § Gaps.
   `cards`, `aspects` and `rites` have no `archived_at` column, so those deletes
   were unrecoverable — and the game's `prune_content_dirs()` reads a missing row
   as the deletion signal, so one misclick also pruned the offline snapshot.
-  Retire content with `/remove_from_deck`; see `docs/COMMANDS.md` § Deletion.
-- **Don't uncomment `/postpone`** without first replacing its hardcoded deck
-  IDs, and don't pin a deck id in new code: `/stage` and `/merge_staging`
-  (rebuilt 2026-10-13, `azoth_logic/deck_staging.py`) find their decks by usage
-  type and by what they already hold.
+  Retire content with `/remove`; see `docs/COMMANDS.md` § Deletion.
+- **Don't uncomment `/postpone`**: `/place deck:Staging` and `/remove` cover
+  benching. Don't pin a deck id in new code: `azoth_logic/placement.py` finds
+  every deck by usage type, and holds each item to one pool deck (2026-12-20).
 - **Don't assume a command exists because the code does** — check
   `azoth_commands/__init__.py`.
 - **Don't trust an empty result** — check which Supabase key is loaded.

@@ -29,6 +29,34 @@ applied in that order in one transaction by `/bulk_apply`. A deck entry gives
 `content_id`, or `name` only for a row the same file inserts, so the last section
 can point at what the first one made without anyone knowing its id yet.
 
+EACH NEW ROW NAMES ITS OWN DECKS (2026-12-03)
+
+A batch of new cards often goes into several content packs, each card into its
+own, and the section above is one list per deck: the author had to regroup the
+rows by deck, or send one file per deck. So an inserted card, aspect or rite may
+also carry `add_to_decks: [<deck id>, ...]`, the existing decks it goes into (at
+most one pool deck, `placement.check_bulk`):
+
+    {"insert": {"cards": [{"name": "Stockfang", ..., "add_to_decks": [<pack id>]}]}}
+
+That is not a column. `expand` lifts it off the row and into the file's
+`add_to_decks` section, one entry per deck (joining an entry the file already
+has for that deck), each naming the row as a row this file inserts. So the
+database function never sees the per-row form, and every check on a deck (it
+exists, it is not archived) and the all-or-nothing transaction are the ones the
+section already has. The row is named by its `name`, which is why a row carrying
+decks needs one, and why two rows of one table sharing a name are refused here
+when either carries decks: the function could not tell them apart.
+
+ONE POOL DECK PER ITEM (2026-12-20)
+
+Before the call, `placement.check_bulk` refuses a file that would put an item in a
+second pool deck (Base, a pack or Staging), and one that puts an aspect, Rite,
+weapon or XP card in Base without `"base_only": true` on the row or the deck
+entry. That mark is not a column: it is read there and stripped before the
+call. It is the one check here that reads the database, and only when the file
+puts something in a deck. See azoth_logic/placement.py.
+
 WHAT STAYS HERE
 
 Shape checks that need no round trip, and the translation of a database error
@@ -43,6 +71,7 @@ db/tests/bulk_apply_test.sql for what the function guarantees.
 from __future__ import annotations
 
 from supabase_client import supabase
+from azoth_logic import placement
 
 SECTIONS = ("insert", "update", "add_to_decks")
 
@@ -51,6 +80,14 @@ SECTIONS = ("insert", "update", "add_to_decks")
 _NOT_A_CHANGE = ("id", "updated_at")
 
 _DECK_KEYS = ("id", "name", "contents")
+
+# The per-row form of `add_to_decks` (see "EACH NEW ROW NAMES ITS OWN DECKS").
+ROW_DECKS_KEY = "add_to_decks"
+
+# What a deck can hold: the table each kind of deck content is a row of, to the
+# `content_type` a deck entry gives. Not a table allowlist (that is the
+# function's alone): which inserted rows may carry ROW_DECKS_KEY.
+_DECK_CONTENT_TABLES = {"cards": "card", "aspects": "aspect", "rites": "rite"}
 
 
 class BulkApplyError(Exception):
@@ -112,7 +149,15 @@ def _check_tables(section: str, tables) -> int:
                     raise BulkApplyError(
                         f"{at} has an `id`. An insert never does: the database "
                         f"assigns it. To change an existing row, put it under `update`.")
+                if ROW_DECKS_KEY in record:
+                    _check_row_decks(table, records, index, at)
                 continue
+
+            if ROW_DECKS_KEY in record:
+                raise BulkApplyError(
+                    f"{at} has `{ROW_DECKS_KEY}`. Only a new row names its decks; to "
+                    f"put a row that exists into a deck, give it by `content_id` in "
+                    f"the file's own `add_to_decks`.")
 
             # update: the id is the only way a row is matched, never the name.
             if "id" not in record:
@@ -130,6 +175,42 @@ def _check_tables(section: str, tables) -> int:
                     f"{at} changes nothing: give at least one column besides `id`.")
         count += len(records)
     return count
+
+
+def _check_row_decks(table: str, records: list, index: int, at: str) -> None:
+    """An inserted row's own `add_to_decks`: a non-empty list of distinct deck
+    ids, on a card, aspect or rite with a name no other row of its table in the
+    file has (the deck entry `expand` makes finds the row by that name)."""
+    record = records[index]
+    if table not in _DECK_CONTENT_TABLES:
+        raise BulkApplyError(
+            f"{at} has `{ROW_DECKS_KEY}`, but a deck holds only cards, aspects and "
+            f"rites, not `{table}` rows.")
+    decks = record[ROW_DECKS_KEY]
+    if not isinstance(decks, list) or not decks:
+        raise BulkApplyError(
+            f"{at} `{ROW_DECKS_KEY}` must be a non-empty list of deck ids.")
+    for deck in decks:
+        if not _is_id(deck):
+            raise BulkApplyError(
+                f"{at} `{ROW_DECKS_KEY}` holds {deck!r}; each must be a deck's "
+                f"numeric `id`.")
+    if len(set(decks)) != len(decks):
+        raise BulkApplyError(
+            f"{at} `{ROW_DECKS_KEY}` names a deck more than once.")
+    name = record.get("name")
+    if not isinstance(name, str) or not name:
+        raise BulkApplyError(
+            f"{at} has `{ROW_DECKS_KEY}` but no `name`: its decks find the new "
+            f"row by name.")
+    twins = [other for other_index, other in enumerate(records)
+             if other_index != index and isinstance(other, dict)
+             and other.get("name") == name]
+    if twins:
+        raise BulkApplyError(
+            f"{at} has `{ROW_DECKS_KEY}`, but `{table}` has another new row named "
+            f"`{name}`, so its decks could not tell which to add. Give each a "
+            f"different name.")
 
 
 def _check_add_to_decks(decks) -> int:
@@ -204,17 +285,72 @@ def check(payload) -> None:
         raise BulkApplyError("The payload holds no records — nothing to apply.")
 
 
+def expand(payload: dict) -> dict:
+    """`payload` with every inserted row's own `add_to_decks` lifted into the
+    file's `add_to_decks` section, which is the only form the function takes.
+
+    Each deck gets one entry, in the order the decks are first named: the entry
+    the file already has for that deck id when there is one (the rows join the
+    end of its `contents`), else a new one after the file's own. A payload with
+    no per-row decks comes back as it was given. `payload` is not changed; call
+    after `check`.
+    """
+    insert = payload.get("insert")
+    if not isinstance(insert, dict) or not any(
+            isinstance(record, dict) and ROW_DECKS_KEY in record
+            for records in insert.values() if isinstance(records, list)
+            for record in records):
+        return payload
+
+    out = dict(payload)
+    out["insert"] = {}
+    sections = [dict(deck) for deck in payload.get("add_to_decks", [])]
+    by_id = {}
+    for deck in sections:
+        if _is_id(deck.get("id")) and deck["id"] not in by_id:
+            deck["contents"] = list(deck["contents"])
+            by_id[deck["id"]] = deck
+
+    for table, records in insert.items():
+        rows = []
+        for record in records:
+            if ROW_DECKS_KEY not in record:
+                rows.append(record)
+                continue
+            row = {key: value for key, value in record.items() if key != ROW_DECKS_KEY}
+            rows.append(row)
+            entry = {"content_type": _DECK_CONTENT_TABLES[table], "name": row["name"]}
+            for deck_id in record[ROW_DECKS_KEY]:
+                if deck_id not in by_id:
+                    by_id[deck_id] = {"id": deck_id, "contents": []}
+                    sections.append(by_id[deck_id])
+                by_id[deck_id]["contents"].append(dict(entry))
+        out["insert"][table] = rows
+
+    out["add_to_decks"] = sections
+    return out
+
+
 def apply(payload) -> list[dict]:
     """Apply a whole payload, or none of it.
 
     Returns one entry per record, in the order applied (insert, update,
     add_to_decks): `{section, table, index, id, name, before, after}`. `before`
     is None except on an update; an add_to_decks entry's `after` is
-    `{id, name, added: [{content_type, content_id, name}]}`. Raises
+    `{id, name, added: [{content_type, content_id, name}]}`; the rows' own
+    `add_to_decks` report there too, since `expand` makes them entries. Raises
     BulkApplyError if anything was rejected, in which case the database is
     unchanged.
     """
     check(payload)
+    payload = expand(payload)
+    # One pool deck per item (azoth_logic/placement.py): reads the decks only when the
+    # file puts something in one, then drops the `base_only` marks it read.
+    try:
+        placement.check_bulk(payload)
+    except placement.PlacementError as error:
+        raise BulkApplyError("\n".join(error.lines)) from error
+    payload = placement.strip_base_only(payload)
 
     try:
         response = supabase.rpc("bulk_apply", {"payload": payload}).execute()

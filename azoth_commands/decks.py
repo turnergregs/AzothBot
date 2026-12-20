@@ -8,7 +8,7 @@ from azoth_logic import taxonomy
 from constants import DEV_GUILD_ID, BOT_PLAYER_ID
 from supabase_helpers import fetch_all, update_record, get_deck_contents, find_deck
 
-from azoth_logic import bulk_report, deck_render, deck_staging
+from azoth_logic import bulk_report, content_index, deck_render, placement
 
 TABLE_NAME = "decks"
 MODEL_NAME = "deck"
@@ -128,7 +128,7 @@ def add_deck_commands(cls):
 		still opens an archived deck by name.
 
 		The **id** is shown because it is the thing you cannot get anywhere else
-		and the thing that keeps mattering -- `/stage` and `/merge_staging` were
+		and the thing that keeps mattering -- the old staging commands were
 		commented out until they were rebuilt without them (2026-10-13),
 		precisely because they pinned ids that had since moved, and
 		the Rites deck was invisible to `draft_deck_view` for its whole life
@@ -269,46 +269,53 @@ def add_deck_commands(cls):
 			f"✋ Hand of {min(hand_size, len(cards))} from `{name}`", file=file)
 
 
-	@nextcord.slash_command(name="add_to_deck", description="Add a card, aspect, or rite to a deck.", guild_ids=[DEV_GUILD_ID])
-	@safe_interaction(timeout=5, error_message="❌ Failed to add to deck.", require_authorized=True)
-	async def add_to_deck_cmd(
+	@nextcord.slash_command(name="place", description="Put a card, aspect or rite in Base, a pack or Staging, and out of every other pool deck.", guild_ids=[DEV_GUILD_ID])
+	@safe_interaction(timeout=15, error_message="❌ Failed to place item.", require_authorized=True)
+	async def place_cmd(
 		self,
 		interaction: Interaction,
-		deck_name: str = SlashOption(description="Deck name", autocomplete=True),
-		item_name: str = SlashOption(description="Card, Aspect, or Event", autocomplete=True),
-		quantity: int = SlashOption(description="How many to add (Default 1)", default=1)
+		item_name: str = SlashOption(description="Card, aspect or rite (any, live or not)", autocomplete=True),
+		deck: str = SlashOption(description="Base, Staging or a pack", autocomplete=True),
+		confirm_base: bool = SlashOption(
+			description="Base is meant for an aspect, Rite, weapon or XP card",
+			required=False, default=False),
 	):
-		from supabase_helpers import add_to_deck
+		"""One pool deck per item: see azoth_logic/placement.py.
 
-		deck, problem = find_deck(deck_name)
-		if problem:
-			return f"❌ {problem}"
+		Replaced `/add_to_deck`, `/stage` and `/merge_staging` 2026-12-20. The
+		item goes into `deck` and out of every other pool deck, so nothing has
+		to be tracked down; Base refuses a kind a lesson teaches unless
+		`confirm_base`.
+		"""
+		# Blocking network I/O; off the loop.
+		try:
+			plan = await asyncio.to_thread(placement.place_plan, item_name, deck, confirm_base)
+			warnings = await asyncio.to_thread(placement.place_apply, plan)
+		except placement.PlacementError as e:
+			return "❌ " + bulk_report.fit(e.lines, 1900)
+		content_index.invalidate()
+		return placement.place_report(plan, warnings)
 
-		success, result = add_to_deck(deck, item_name, quantity)
-		if success:
-			update_record(TABLE_NAME, deck["id"], {"updated_at": "now()"})
-		return result
 
-
-	@nextcord.slash_command(name="remove_from_deck", description="Remove a card, aspect, or rite from a deck.", guild_ids=[DEV_GUILD_ID])
-	@safe_interaction(timeout=5, error_message="❌ Failed to remove from deck.", require_authorized=True)
-	async def remove_from_deck_cmd(
+	@nextcord.slash_command(name="remove", description="Take a card, aspect or rite out of the game: every pool deck it is in.", guild_ids=[DEV_GUILD_ID])
+	@safe_interaction(timeout=15, error_message="❌ Failed to remove item.", require_authorized=True)
+	async def remove_cmd(
 		self,
 		interaction: Interaction,
-		deck_name: str = SlashOption(description="Deck name", autocomplete=True),
-		item_name: str = SlashOption(description="Card, Aspect, or Event", autocomplete=True),
-		quantity: int = SlashOption(description="How many to remove", default=1)
+		item_name: str = SlashOption(description="Card, aspect or rite to take out of the game", autocomplete=True),
 	):
-		from supabase_helpers import remove_from_deck
+		"""Out of Base, every pack and Staging: see azoth_logic/placement.py.
 
-		deck, problem = find_deck(deck_name)
-		if problem:
-			return f"❌ {problem}"
-
-		success, result = remove_from_deck(deck, item_name, quantity)
-		if success:
-			update_record(TABLE_NAME, deck["id"], {"updated_at": "now()"})
-		return result
+		Replaced `/remove_from_deck` 2026-12-20. Starter and curse decks are left
+		as they are and named in the reply. `/place` brings it back.
+		"""
+		try:
+			plan = await asyncio.to_thread(placement.remove_plan, item_name)
+			warnings = await asyncio.to_thread(placement.remove_apply, plan)
+		except placement.PlacementError as e:
+			return "❌ " + bulk_report.fit(e.lines, 1900)
+		content_index.invalidate()
+		return placement.remove_report(plan, warnings)
 
 	# Deck Helpers
 
@@ -331,10 +338,9 @@ def add_deck_commands(cls):
 	#
 	# Commented out rather than deleted -- benching content is still
 	# wanted, but it is unsafe as written: it pins the "Removed" decks' ids
-	# (26, 27) and deletes each copy before inserting it again. /stage and
-	# /merge_staging were hidden with it and rebuilt 2026-10-13 with no ids
-	# (below, and azoth_logic/deck_staging.py); derive its decks the same
-	# way before restoring it. See docs/COMMANDS.md § Deck curation.
+	# (26, 27) and deletes each copy before inserting it again. Since
+	# 2026-12-20 benching is `/place deck:Staging` or `/remove`
+	# (azoth_logic/placement.py), so this may simply be deleted.
 	#
 	# The body must stay commented, not merely unattached:
 	# tests/test_command_registration.py fails a command that a module
@@ -436,80 +442,6 @@ def add_deck_commands(cls):
 			# f"• Added to `{target_deck['name']}`"
 		# )
 
-	@nextcord.slash_command(name="stage", description="Pull every copy of an item out of the live decks and into Staging.", guild_ids=[DEV_GUILD_ID])
-	@safe_interaction(timeout=15, error_message="❌ Failed to stage item.", require_authorized=True)
-	async def stage_cmd(
-		self,
-		interaction: Interaction,
-		item_name: str = SlashOption(description="Card, Aspect, or Rite to stage", autocomplete=True),
-	):
-		"""One item out of the decks that deal it: see azoth_logic/deck_staging.py.
-
-		Rebuilt 2026-10-13, after /merge_staging. The version hidden 2026-08-27
-		pinned Staging's id and deleted each copy before inserting it again.
-		"""
-		# Blocking network I/O; off the loop.
-		try:
-			staged = await asyncio.to_thread(deck_staging.stage_plan, item_name)
-			warnings = await asyncio.to_thread(deck_staging.stage_apply, staged)
-		except deck_staging.StagingError as e:
-			return "❌ " + bulk_report.fit(e.lines, 1900)
-		return deck_staging.stage_report(staged, warnings)
-
-
-	@nextcord.slash_command(name="merge_staging", description="Move everything in Staging into the live decks that deal it.", guild_ids=[DEV_GUILD_ID])
-	@safe_interaction(timeout=30, error_message="❌ Failed to merge Staging.", require_authorized=True)
-	async def merge_staging_cmd(
-		self,
-		interaction: Interaction,
-		preview: bool = SlashOption(
-			description="Show where everything would go without moving it",
-			required=False, default=False),
-	):
-		"""The release step for staged content: see azoth_logic/deck_staging.py.
-
-		Rebuilt 2026-10-13. The version hidden 2026-08-27 pinned deck ids and
-		deleted-then-inserted each row; this one finds the decks by usage type and
-		by what they already hold, and moves the rows.
-		"""
-		# Blocking network I/O; off the loop.
-		try:
-			merge = await asyncio.to_thread(deck_staging.plan)
-		except deck_staging.StagingError as e:
-			# A plain reply caps at 2000 characters.
-			return "❌ Nothing was moved.\n" + bulk_report.fit(e.lines, 1900)
-
-		staging_name = merge["staging"]["name"]
-		if not merge["moves"]:
-			return f"ℹ️ `{staging_name}` is empty."
-
-		warnings = []
-		if not preview:
-			try:
-				warnings = await asyncio.to_thread(deck_staging.apply, merge)
-			except deck_staging.StagingError as e:
-				return "❌ " + bulk_report.fit(e.lines, 1900)
-
-		total = sum(len(move["rows"]) for move in merge["moves"])
-		lines = deck_staging.report_lines(merge)
-		fields = [(f"→ {move['deck']['name']} ({len(move['rows'])})",
-		           bulk_report.fit(lines[move["deck"]["name"]]), False)
-		          for move in merge["moves"]]
-		if warnings:
-			fields.append((f"Warnings ({len(warnings)})", bulk_report.fit(warnings), False))
-
-		plural = "" if total == 1 else "s"
-		embeds = pack_fields_into_embeds(
-			fields,
-			title=(f"Merge {staging_name} (preview) — {total} item{plural} would move" if preview
-			       else f"Merge {staging_name} — {total} item{plural} moved"),
-			colour=0x5865F2 if preview else (0xe67e22 if warnings else 0x2ecc71),
-			footer=("Nothing was moved. Run it without preview to move them." if preview
-			        else "Every build deals these from now on."))
-		for embed in embeds:
-			await interaction.followup.send(embed=embed)
-
-
 	# Autocomplete Helpers
 
 	@create_deck_cmd.on_autocomplete("type")
@@ -532,8 +464,6 @@ def add_deck_commands(cls):
 	@update_deck_cmd.on_autocomplete("name")
 	@show_deck_cmd.on_autocomplete("name")
 	# @delete_deck_cmd.on_autocomplete("name")
-	@add_to_deck_cmd.on_autocomplete("deck_name")
-	@remove_from_deck_cmd.on_autocomplete("deck_name")
 	@render_deck_cmd.on_autocomplete("name")
 	@render_hand_cmd.on_autocomplete("name")
 	async def autocomplete_deck_name(self, interaction: Interaction, input: str):
@@ -550,46 +480,29 @@ def add_deck_commands(cls):
 		await interaction.response.send_autocomplete(matches[:25])
 
 
-	@remove_from_deck_cmd.on_autocomplete("item_name")
+	@remove_cmd.on_autocomplete("item_name")
 	async def autocomplete_remove_item_name(self, interaction: Interaction, input: str):
-		from supabase_helpers import encode_item_ref, make_item_label, get_display_name
-
-		deck_name = interaction.data["options"][0]["value"]
-		deck, problem = find_deck(deck_name)
-		if problem:
-			await interaction.response.send_autocomplete([])
-			return
-		success, items = get_deck_contents(deck, full=True)
-		if not success or not items:
-			await interaction.response.send_autocomplete([])
-			return
-
-		input_lower = input.lower()
-		choices = {}
-		for item in items:
-			content_type = item["item_type"]
-			name = get_display_name(item, content_type)
-			if name and input_lower in name.lower():
-				label = make_item_label(name, content_type, item["id"])
-				choices[label] = encode_item_ref(content_type, item["id"])
-
-		sorted_items = sorted(choices.items(), key=lambda kv: kv[0].lower())[:25]
-		await interaction.response.send_autocomplete(dict(sorted_items))
+		"""Only what the game can deal: `/remove` of a row in no deck does nothing."""
+		await interaction.response.send_autocomplete(content_index.choices(input))
 
 
-	@add_to_deck_cmd.on_autocomplete("item_name")
-	@stage_cmd.on_autocomplete("item_name")
+	@place_cmd.on_autocomplete("deck")
+	async def autocomplete_place_deck(self, interaction: Interaction, input: str):
+		choices = await asyncio.to_thread(placement.deck_choices, input)
+		await interaction.response.send_autocomplete(dict(list(choices.items())[:25]))
+
+
+	@place_cmd.on_autocomplete("item_name")
 	async def autocomplete_item_name(self, interaction: Interaction, input: str):
 		"""EVERY row, live or not -- deliberately not filtered.
 
 		`/show`, `/render`, `/rules`, `/search` and the `/update_*` pickers hide
 		content that sits in no unarchived deck (see `content_index` § Liveness).
-		This one must not: adding a card to a deck is precisely what makes it
+		This one must not: placing an item in a deck is precisely what makes it
 		live again, and filtering here would make retired content unrecoverable
 		through the bot -- with no `/delete_*` commands left to undo it either.
-		This picker IS the way back.
-
-		`/stage` shares it for the same reason: it stages an item no deck holds.
+		This picker IS the way back (`/place`, since 2026-12-20; `/add_to_deck`
+		before).
 		"""
 		from supabase_helpers import encode_item_ref, make_item_label
 
@@ -652,9 +565,7 @@ def add_deck_commands(cls):
 	cls.show_deck_cmd	= show_deck_cmd
 	cls.render_deck_cmd = render_deck_cmd
 	cls.render_hand_cmd = render_hand_cmd
-	cls.add_to_deck_cmd = add_to_deck_cmd
-	cls.remove_from_deck_cmd = remove_from_deck_cmd
+	cls.place_cmd = place_cmd
+	cls.remove_cmd = remove_cmd
 	# cls.postpone_cmd = postpone_cmd
-	cls.stage_cmd = stage_cmd
-	cls.merge_staging_cmd = merge_staging_cmd
 

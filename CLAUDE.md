@@ -118,9 +118,18 @@ All docs live in `docs/`. Read before changing a system.
 - **Only LIVE content is findable** (2026-08-28). `cards`/`aspects`/`rites` have
   no `archived_at`, so liveness is inferred as *in at least one unarchived deck*
   — 233 of 626 rows. `content_index` caches the deck membership beside the name
-  index and every lookup path filters on it. Two invariants: `/add_to_deck` is
-  NOT filtered (it is the only way back), and an empty live set means a failed
-  read, so it filters nothing rather than hiding everything.
+  index and every lookup path filters on it. Two invariants: `/place`'s item
+  picker is NOT filtered (it is the only way back), and an empty live set means
+  a failed read, so it filters nothing rather than hiding everything.
+- **One pool deck per item** (2026-12-20, `azoth_logic/placement.py`). Every
+  card, aspect and Rite the game deals is in exactly one pool deck: Base (the
+  `draft` / `weighted` base deck), one `pack` deck, or Staging. `/place` puts
+  it in one (adds there, then removes every other pool copy), `/remove` takes it out
+  of all of them, and `/bulk_apply` refuses a second pool deck. An aspect, Rite,
+  weapon or XP card in Base is dealt before its lesson, so Base needs
+  `confirm_base` / `"base_only": true` for those. Replaced `/add_to_deck`,
+  `/remove_from_deck`, `/bulk_add_to_deck`, `/stage` and `/merge_staging`,
+  which let Twofold into Base with no pack copy.
 - **A fixed set of columns cannot report an open set of values.** This view
   layer has been bitten twice: `draft_deck_view.events` was permanently zero
   because the Rites deck's usage type postdated the filter, and its `1v`–`6v`
@@ -190,7 +199,7 @@ always-on. See `docs/DEPLOYMENT.md`.
 
 ## Testing
 
-**pytest, 1211 tests, all offline** (`docs/TESTING.md`):
+**pytest, 1324 tests, all offline** (`docs/TESTING.md`):
 
 ```bash
 .venv/bin/python -m pytest
@@ -248,7 +257,9 @@ per the game repo's `skills/content-creation/` contract and upload it with
 `insert` (new rows by table, never an `id`), `update` (rows by table, each
 matched by its numeric `id` only, never by name; partial fields; setting `name`
 renames, `new_name` is refused) and `add_to_decks` (`{id, contents}`; a deck
-entry gives `content_id`, or `name` only for a row the same file inserts).
+entry gives `content_id`, or `name` only for a row the same file inserts). A new
+card, aspect or rite may carry its own `add_to_decks: [deck ids]` instead,
+lifted into that section before the call (2026-12-03).
 See `docs/CONTENT_PIPELINE.md`.
 
 ## What NOT to Do
@@ -278,15 +289,17 @@ See `docs/CONTENT_PIPELINE.md`.
 - Don't re-add a `/delete_*` command. All four were removed 2026-08-27 —
   `cards`/`aspects`/`rites` have no `archived_at`, so those deletes were
   unrecoverable and also pruned the game's offline snapshot. Retire content
-  with `/remove_from_deck` instead — since 2026-08-28 that also hides it from
+  with `/remove` instead — since 2026-08-28 that also hides it from
   every lookup command; see `docs/COMMANDS.md` § Deletion
-- Don't filter `/add_to_deck`'s item picker to live content. Every other lookup
+- Don't filter `/place`'s item picker to live content. Every other lookup
   is filtered; that one is the only route back for a retired row, and there is
   no `/delete_*` left to undo a mistake
-- Don't uncomment `/postpone` without first replacing its hardcoded deck
-  IDs, and don't pin a deck id in new code: `/stage` and `/merge_staging`
-  (rebuilt 2026-10-13, `azoth_logic/deck_staging.py`) find their decks by usage
-  type and by what they already hold
+- Don't add a command that puts content in one deck by name. Content goes
+  through `/place` or `/bulk_apply`, both held to one pool deck per item
+  (`azoth_logic/placement.py`)
+- Don't uncomment `/postpone`: `/place deck:Staging` and `/remove` cover
+  benching. Don't pin a deck id in new code: `placement.py` finds every deck by
+  usage type
 - Don't commit `.env`
 - Don't add a command without assigning it onto the cog — `test_command_registration.py`
   will fail, and that is the point

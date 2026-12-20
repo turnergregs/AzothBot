@@ -1,4 +1,4 @@
-"""Summaries for `/bulk_apply` and `/bulk_add_to_deck`.
+"""Summaries for `/bulk_apply`.
 
 The bulk commands used to reply with a count -- "Updated 5 record(s) in
 `cards`" -- which tells you the write landed but not what it did. These build a
@@ -176,7 +176,7 @@ def report_fields(groups, empty_note: str = "no detail") -> list:
     """`groups` -> the embed fields that show it, as (label, value, inline).
 
     `groups` maps (table, label) -> lines, one entry per RECORD (an updated row,
-    or a deck `/bulk_add_to_deck` added to).
+    or a deck `add_to_decks` added to).
 
     A record label names its table only when the groups span more than one.
     Names collide across types -- `deck_contents` exists because of it -- so the

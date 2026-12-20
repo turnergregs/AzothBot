@@ -80,7 +80,7 @@ def invalidate() -> None:
 # ⚠️ The game repo's CONTENT_LOADING.md § Reconcile warns against pruning its
 # offline SNAPSHOT by deck membership. That is a different operation -- deleting
 # files that an exported build cannot re-download -- and does not apply to
-# hiding a row from an autocomplete, which `/add_to_deck` reverses in seconds.
+# hiding a row from an autocomplete, which `/place` reverses in seconds.
 
 
 def _fetch_live() -> dict:
@@ -156,7 +156,7 @@ def entries(force: bool = False, live_only: bool = True) -> list:
 
     Live content only by default: there is no reason to render, show, update or
     search for something the player can never encounter. `live_only=False` is
-    for the one place that needs the dead rows -- `/add_to_deck`, which is how
+    for the one place that needs the dead rows -- `/place`, which is how
     content is brought BACK.
     """
     rows, live = _snapshot(force)
@@ -245,7 +245,7 @@ def absence_reason(value: str) -> str:
 
     "Could not find X" is actively misleading for a row that exists and is
     simply in no live deck -- it reads as data loss. This says what is true and
-    what fixes it, since `/add_to_deck` is one command away.
+    what fixes it, since `/place` is one command away.
     """
     kind, row = resolve(value, live_only=False)
     if not row:
@@ -253,7 +253,7 @@ def absence_reason(value: str) -> str:
     return (f"🚫 **{row.get('name')}** ({DISPLAY.get(kind, kind)} #{row['id']}) is not in "
             f"any active deck, so it is not in the game — `/show`, `/render`, `/rules` "
             f"and `/search` only cover live content.\n"
-            f"Add it to a deck with `/add_to_deck` to bring it back.")
+            f"Put it in a deck with `/place` to bring it back.")
 
 
 def names(kind: str, query: str = "", limit: int = 25, live_only: bool = True) -> list:

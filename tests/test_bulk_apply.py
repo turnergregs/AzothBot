@@ -15,7 +15,7 @@ Since 2026-12-02 one `/bulk_apply` file carries `insert`, `update` and
 """
 import pytest
 
-from azoth_logic import bulk_apply
+from azoth_logic import bulk_apply, placement
 from azoth_logic.bulk_apply import BulkApplyError
 
 
@@ -46,8 +46,31 @@ def rpc(monkeypatch):
     def install(data=None, raises=None):
         fake = FakeRPC(data, raises)
         monkeypatch.setattr(bulk_apply, "supabase", fake)
+        # The one-pool-deck check reads the decks; it has its own tests
+        # (tests/test_placement.py). Here it passes everything.
+        monkeypatch.setattr(placement, "check_bulk", lambda payload: None)
         return fake
     return install
+
+
+def test_a_second_pool_deck_refuses_the_file_before_the_call(rpc, monkeypatch):
+    fake = rpc()
+
+    def refuse(payload):
+        raise placement.PlacementError(["`Twofold` is an aspect going into Base", "and another"])
+
+    monkeypatch.setattr(placement, "check_bulk", refuse)
+    with pytest.raises(BulkApplyError) as err:
+        bulk_apply.apply({"add_to_decks": [{"id": 3, "contents": [{"content_id": 1}]}]})
+    assert "Twofold" in str(err.value) and "and another" in str(err.value)
+    assert fake.calls == []
+
+
+def test_base_only_never_reaches_the_function(rpc):
+    fake = rpc([{"section": "insert", "table": "aspects", "index": 0, "id": 9}])
+    bulk_apply.apply({"insert": {"aspects": [{"name": "A", "base_only": True,
+                                              "add_to_decks": [3]}]}})
+    assert "base_only" not in repr(fake.calls[0][1]["payload"])
 
 
 # ---------------------------------------------------------------------------
@@ -59,7 +82,8 @@ def test_payload_is_passed_through_verbatim(rpc):
     payload alone and the sections say what each record is.
 
     The function does the id matching, the deck entry lookup and the
-    updated_at stamps. Any of that happening twice -- once here and once in
+    updated_at stamps. (A row's own `add_to_decks` is the one reshaping, and
+    only into the section the function already takes; this payload has none.) Any of that happening twice -- once here and once in
     SQL -- is how the two halves drift.
     """
     payload = {
@@ -210,6 +234,91 @@ def test_a_deck_this_file_inserts_may_be_named(rpc):
                  "after": {"id": 40, "name": "New Deck", "added": []}}])
     bulk_apply.apply({"add_to_decks": [{"name": "New Deck", "contents": [{"name": "A"}]}]})
     assert fake.calls
+
+
+# ---------------------------------------------------------------------------
+# A new row names its own decks (2026-12-03)
+# ---------------------------------------------------------------------------
+
+def test_a_rows_own_decks_become_the_add_to_decks_section(rpc):
+    """A batch of new cards for different content packs goes up as one file:
+    each row lists its decks, and what reaches the function is the section it
+    already checks (deck exists, not archived) inside the one transaction. The
+    per-row key is not a column, so it must not reach the insert."""
+    fake = rpc([{"section": "insert", "table": "cards", "index": 0, "id": 1,
+                 "name": "A", "before": None, "after": {}}])
+    bulk_apply.apply({"insert": {
+        "cards": [{"name": "A", "add_to_decks": [3, 14]},
+                  {"name": "B"},
+                  {"name": "C", "add_to_decks": [14]}],
+        "aspects": [{"name": "D", "add_to_decks": [3]}],
+    }})
+
+    sent = fake.calls[0][1]["payload"]
+    assert sent["insert"] == {"cards": [{"name": "A"}, {"name": "B"}, {"name": "C"}],
+                              "aspects": [{"name": "D"}]}
+    assert sent["add_to_decks"] == [
+        {"id": 3, "contents": [{"content_type": "card", "name": "A"},
+                               {"content_type": "aspect", "name": "D"}]},
+        {"id": 14, "contents": [{"content_type": "card", "name": "A"},
+                                {"content_type": "card", "name": "C"}]},
+    ]
+
+
+def test_a_rows_decks_join_the_files_own_entry_for_that_deck(rpc):
+    """One entry per deck, so the report says each deck once; a deck the file's
+    section does not name comes after the file's own entries."""
+    fake = rpc([{"section": "insert", "table": "rites", "index": 0, "id": 1,
+                 "name": "R", "before": None, "after": {}}])
+    bulk_apply.apply({
+        "insert": {"rites": [{"name": "R", "add_to_decks": [9, 3]}]},
+        "add_to_decks": [{"id": 3, "contents": [{"content_id": 447}]}],
+    })
+
+    assert fake.calls[0][1]["payload"]["add_to_decks"] == [
+        {"id": 3, "contents": [{"content_id": 447},
+                               {"content_type": "rite", "name": "R"}]},
+        {"id": 9, "contents": [{"content_type": "rite", "name": "R"}]},
+    ]
+
+
+def test_expanding_leaves_the_callers_payload_alone(rpc):
+    rpc([{"section": "insert", "table": "cards", "index": 0, "id": 1,
+          "name": "A", "before": None, "after": {}}])
+    payload = {"insert": {"cards": [{"name": "A", "add_to_decks": [3]}]},
+               "add_to_decks": [{"id": 3, "contents": [{"content_id": 447}]}]}
+    before = repr(payload)
+    bulk_apply.apply(payload)
+    assert repr(payload) == before
+
+
+@pytest.mark.parametrize("payload, fragment", [
+    ({"insert": {"heroes": [{"name": "H", "add_to_decks": [3]}]}}, "not `heroes` rows"),
+    ({"insert": {"cards": [{"name": "A", "add_to_decks": 3}]}}, "non-empty list"),
+    ({"insert": {"cards": [{"name": "A", "add_to_decks": []}]}}, "non-empty list"),
+    ({"insert": {"cards": [{"name": "A", "add_to_decks": ["Pack"]}]}}, "numeric `id`"),
+    ({"insert": {"cards": [{"name": "A", "add_to_decks": [True]}]}}, "numeric `id`"),
+    ({"insert": {"cards": [{"name": "A", "add_to_decks": [3, 3]}]}}, "more than once"),
+    ({"insert": {"cards": [{"text": "x", "add_to_decks": [3]}]}}, "no `name`"),
+    ({"insert": {"cards": [{"name": "A", "add_to_decks": [3]}, {"name": "A"}]}},
+     "another new row named `A`"),
+    ({"update": {"cards": [{"id": 89, "add_to_decks": [3]}]}}, "Only a new row"),
+])
+def test_malformed_row_decks_are_refused_without_a_round_trip(rpc, payload, fragment):
+    fake = rpc()
+    with pytest.raises(BulkApplyError) as excinfo:
+        bulk_apply.apply(payload)
+    assert fragment in str(excinfo.value)
+    assert fake.calls == []
+
+
+def test_an_unknown_deck_on_a_row_refuses_the_whole_file(rpc):
+    """Whether a deck exists is the function's call; its refusal rolls the
+    rows back with it and comes back as one readable error."""
+    rpc(raises=Exception("bulk_apply: add_to_decks[0] names deck id 999, which does not exist"))
+    with pytest.raises(BulkApplyError) as excinfo:
+        bulk_apply.apply({"insert": {"cards": [{"name": "A", "add_to_decks": [999]}]}})
+    assert "deck id 999" in str(excinfo.value)
 
 
 def test_the_table_allowlist_is_not_duplicated_here():

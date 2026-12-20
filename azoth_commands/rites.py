@@ -28,10 +28,8 @@ def add_rite_commands(cls):
 		interaction: Interaction,
 		name: str = SlashOption(description="Rite name"),
 		text: str = SlashOption(description="Rite rules text"),
-		deck: str = SlashOption(description="Optional deck to add this rite to", required=False, autocomplete=True),
-		quantity: int = SlashOption(description="Number of copies to add to deck", required=False, default=1),
 	):
-		from supabase_helpers import create_record, add_to_deck
+		from supabase_helpers import create_record
 
 		create_data = {
 			"name": name,
@@ -50,17 +48,8 @@ def add_rite_commands(cls):
 
 		created_record = created[0]
 
-		# Optionally add to deck
-		if deck:
-			from supabase_helpers import find_deck
-			deck_name = deck
-			deck, problem = find_deck(deck_name)
-			if problem:
-				return f"✅ Created `{name}`, but did not add it to a deck: {problem}"
-
-			success, result = add_to_deck(deck, name, quantity)
-			if not success:
-				return f"✅ Created `{name}`, but could not add to deck named `{deck_name}`:\n{result}."
+		# Not live yet: in no deck until `/place` puts it in one (the `deck`
+		# and `quantity` options went with `/add_to_deck`, 2026-12-20).
 
 		# Rendering runs PIL/numpy over the background mask -- blocking work, so it
 		# goes off the event loop.
@@ -70,7 +59,7 @@ def add_rite_commands(cls):
 			return f"✅ Created `{name}`, but could not render it: {e}"
 
 		await interaction.followup.send(
-			content=f"✅ Created `{name}` successfully!",
+			content=f"✅ Created `{name}` successfully! It is in no deck yet: put it in one with `/place`.",
 			file=nextcord.File(io.BytesIO(data), filename=f"{to_snake_case(name)}.{ext}"))
 
 		return None
@@ -154,24 +143,6 @@ def add_rite_commands(cls):
 	async def autocomplete_rite_name(self, interaction: Interaction, input: str):
 		matches = content_index.names("rite", input)
 		await interaction.response.send_autocomplete(matches[:25])
-
-
-	@create_rite_cmd.on_autocomplete("deck")
-	async def autocomplete_fate_decks(self, interaction: Interaction, input: str):
-		from azoth_commands.autocomplete import autocomplete_from_table
-
-		# Every unarchived deck. This used to filter on `decks.content_type`,
-		# which was dropped 2026-08-27 -- `deck_contents` carries the type per
-		# ROW, so a deck can hold anything and there is no deck-level type to
-		# filter on any more.
-		suggestions = autocomplete_from_table(
-			table_name="decks",
-			input=input,
-			column="name",
-			filters={"archived_at": None}
-		)
-
-		await interaction.response.send_autocomplete(suggestions[:25])
 
 
 	cls.create_rite_cmd = create_rite_cmd

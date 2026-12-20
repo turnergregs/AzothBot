@@ -1,5 +1,4 @@
-"""Tests for the `/bulk_apply` report (and the label rules `/bulk_add_to_deck`
-shares).
+"""Tests for the `/bulk_apply` report.
 
 The bulk commands used to reply with a count -- "Updated 5 record(s) in `cards`" -- which
 confirms the write landed but not what it did. These pin the report that

@@ -339,19 +339,17 @@ def test_deck_content_types_are_current():
     assert h.DECK_CONTENT_TYPES == ["card", "aspect", "rite"]
 
 
-def test_moving_deck_contents_is_one_update_guarded_by_the_source_deck(monkeypatch, fake_supabase):
-    """2026-10-13, /merge_staging. The `deck_id` filter is what stops a row that
-    was moved elsewhere since it was read from being pulled back out; `position`
-    is the order within the deck the row left."""
+def test_deleting_deck_contents_is_one_request_by_row_id(monkeypatch, fake_supabase):
+    """2026-12-20, `/place` and `/remove`: every copy an item leaves goes in one
+    request (one transaction), named by the rows' own ids, never by item."""
     fs = fake_supabase({"deck_contents": []})
     monkeypatch.setattr(h, "supabase", fs)
 
-    h.move_deck_contents([5, 6], from_deck_id=21, to_deck_id=3)
+    h.delete_deck_contents([5, 6])
 
     log = fs.log["deck_contents"]
-    assert log["update"] == {"deck_id": 3, "position": None}
-    assert ("eq", "deck_id", 21) in log["filters"]
-    assert ("in", "id", [5, 6]) in log["filters"]
+    assert log["delete"] is True
+    assert log["filters"] == [("in", "id", [5, 6])]
     assert len(log["requests"]) == 1
 
 

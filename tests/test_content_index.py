@@ -232,7 +232,7 @@ def test_live_content_is_still_offered():
 
 
 def test_entries_can_still_see_everything_on_request():
-    """`/add_to_deck` needs the dead rows -- it is how they come back."""
+    """`/place` needs the dead rows -- it is how they come back."""
     names = [n for _, _, n in ci.entries(live_only=False)]
     assert "Retired Relic" in names
     assert "Retired Relic" not in [n for _, _, n in ci.entries()]
@@ -257,11 +257,11 @@ def test_a_retired_ref_still_resolves_when_asked_for_explicitly():
 
 def test_absence_explains_retirement_rather_than_claiming_it_is_missing():
     """"Could not find" is wrong for a row that plainly exists -- it reads as
-    data loss. The message has to name the fix, since /add_to_deck is one
+    data loss. The message has to name the fix, since /place is one
     command away."""
     message = ci.absence_reason("card:999")
     assert "Retired Relic" in message
-    assert "add_to_deck" in message
+    assert "/place" in message
     assert "Could not find" not in message
 
 

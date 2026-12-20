@@ -449,86 +449,23 @@ def get_deck_contents(deck: dict, full: bool = False) -> tuple[bool, list[dict |
 	return True, results
 
 
-def add_to_deck_by_ref(deck: dict, content_type: str, content_id, quantity: int = 1) -> tuple[bool, str]:
-	"""Add an exact item (resolved by id) to a deck."""
-	content_type = _db_content_type(content_type)
-	deck_id = deck.get("id")
-	if not deck_id:
-		return False, "Deck missing ID."
+def delete_deck_contents(row_ids: list) -> list[dict]:
+	"""Delete `deck_contents` rows by their own ids, in ONE request (one
+	transaction). Returns the rows deleted. Raises SupabaseQueryError on failure.
 
-	table_name = f"{content_type}s"
-	records = fetch_all(table_name, filters={"id": content_id})
-	if not records:
-		return False, f"❌ No {content_type} found with id {content_id}."
-
-	item_name = get_display_name(records[0], content_type) or str(content_id)
-
-	for _ in range(quantity):
-		create_record("deck_contents", {
-			"deck_id": deck_id,
-			"content_id": content_id,
-			"content_type": content_type
-		})
-
-	return True, f"✅ Added {quantity}x **{item_name}** to deck **{deck['name']}**."
-
-
-def remove_from_deck_by_ref(deck: dict, content_type: str, content_id, quantity: int = 1) -> tuple[bool, str]:
-	"""Remove an exact item (resolved by id) from a deck."""
-	content_type = _db_content_type(content_type)
-	deck_id = deck.get("id")
-	if not deck_id:
-		return False, "Deck missing ID."
-
-	table_name = f"{content_type}s"
-	records = fetch_all(table_name, filters={"id": content_id})
-	item_name = get_display_name(records[0], content_type) if records else str(content_id)
-
-	join_rows = fetch_all("deck_contents", filters={
-		"deck_id": deck_id,
-		"content_id": content_id,
-		"content_type": content_type
-	})
-	if not join_rows:
-		return False, f"❌ No copies of '{item_name}' found in this deck."
-
-	to_delete = join_rows[:quantity]
-	for row in to_delete:
-		delete_record("deck_contents", row["id"])
-
-	return True, f"🗑️ Removed {len(to_delete)}x **{item_name}** from **{deck['name']}**."
-
-
-def move_deck_contents(row_ids: list, from_deck_id, to_deck_id) -> list[dict]:
-	"""Move `deck_contents` rows to another deck in ONE update. Returns the rows moved.
-
-	The rows are named by their own ids AND by the deck they are leaving, so a
-	row removed or moved since it was read is skipped rather than pulled out of
-	wherever it went. `position` is cleared: it is the Codex's order within the
-	deck the row left. Raises SupabaseQueryError on failure.
+	The only write to deck membership outside `/bulk_apply` (adding goes through
+	`create_record`): `/place` and `/remove` (azoth_logic/placement.py). The single-
+	deck `/add_to_deck` and `/remove_from_deck` were retired 2026-12-20, with the
+	name-lookup helpers they used.
 	"""
 	try:
 		response = (supabase.table("deck_contents")
-			.update({"deck_id": to_deck_id, "position": None})
-			.eq("deck_id", from_deck_id)
+			.delete()
 			.in_("id", list(row_ids))
 			.execute())
 	except Exception as e:
-		raise SupabaseQueryError(
-			f"moving deck_contents from deck {from_deck_id} to {to_deck_id} failed: {e}") from e
+		raise SupabaseQueryError(f"deleting deck_contents rows {list(row_ids)} failed: {e}") from e
 	return response.data or []
-
-
-def _resolve_name_to_ref(item_name: str):
-	"""Legacy fallback for raw (non-encoded) names: first match by type priority.
-
-	Returns (content_type, content_id) or (None, None) if nothing matches."""
-	for content_type in map(_db_content_type, DECK_CONTENT_TYPES):
-		name_column = name_column_for(content_type)
-		records = fetch_all(f"{content_type}s", filters={name_column: item_name})
-		if records:
-			return content_type, records[0]["id"]
-	return None, None
 
 
 def pick_deck(rows: list[dict], name: str, allow_archived: bool = False) -> tuple[dict | None, str | None]:
@@ -568,23 +505,3 @@ def pick_deck(rows: list[dict], name: str, allow_archived: bool = False) -> tupl
 def find_deck(name: str, allow_archived: bool = False) -> tuple[dict | None, str | None]:
 	"""`pick_deck` over the `decks` rows named `name`."""
 	return pick_deck(fetch_all("decks", filters={"name": name}), name, allow_archived)
-
-
-def add_to_deck(deck: dict, item_name: str, quantity: int = 1) -> tuple[bool, str]:
-	"""Add an item to a deck. item_name may be an encoded ref ('card:447') or a raw name."""
-	content_type, content_id = parse_item_ref(item_name)
-	if not content_type:
-		content_type, content_id = _resolve_name_to_ref(item_name)
-	if not content_type:
-		return False, f"❌ No matching item found named '{item_name}'."
-	return add_to_deck_by_ref(deck, content_type, content_id, quantity)
-
-
-def remove_from_deck(deck: dict, item_name: str, quantity: int = 1) -> tuple[bool, str]:
-	"""Remove an item from a deck. item_name may be an encoded ref ('card:447') or a raw name."""
-	content_type, content_id = parse_item_ref(item_name)
-	if not content_type:
-		content_type, content_id = _resolve_name_to_ref(item_name)
-	if not content_type:
-		return False, f"❌ No matching item found named '{item_name}'."
-	return remove_from_deck_by_ref(deck, content_type, content_id, quantity)

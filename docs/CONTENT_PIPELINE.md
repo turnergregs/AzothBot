@@ -66,12 +66,17 @@ in this order (since 2026-12-02):
     "aspects": [{"id": 412, "name": "Renamed Aspect"}]
   },
   "add_to_decks": [
-    {"id": 3, "contents": [
+    {"id": <pack deck id>, "contents": [
       {"content_type": "card", "name": "Brand New Card"},
       {"content_type": "aspect", "content_id": 412}]}
   ]
 }
 ```
+
+`<pack deck id>` stands for the id of the deck the content's author chose
+(`/decks` lists them). Which deck is a choice, not a default: the game repo's
+`skills/content-creation/references/EXPORT_FORMAT.md` § Which deck, and
+[One pool deck per item](#add_to_decks) below.
 
 Each section is optional; the file needs at least one record. `insert` and
 `update` are keyed by Supabase table name (`cards`, `aspects`, `rites`,
@@ -125,6 +130,23 @@ overwrites); to clear one, send `[]`.
 A list of `{id, contents}`, adding to existing **live** decks (an archived deck
 is refused; the game never loads it). `{name, contents}` names a deck only when
 the same file inserts it. Added rows go after what the deck already holds.
+
+**A new row may name its own decks** (2026-12-03): an inserted card, aspect or
+rite can carry `"add_to_decks": [<deck id>, ...]`, so a batch of new cards for
+different content packs is one file rather than one per deck. It is not a
+column: `azoth_logic/bulk_apply.py` (`expand`) lifts it into this section before
+the call, one entry per deck (joining an entry the file already has for that
+id), each naming the row by its `name`. So the deck checks and the rollback are
+this section's: an unknown or archived deck id refuses the whole file. A row
+carrying it needs a `name` no other new row of its table shares, and an
+`update` row may not carry it (give an existing row by `content_id` here).
+
+**One pool deck per item** (2026-12-20): a file that puts an item in a second pool
+deck (Base, a pack or Staging), or an existing item into a pool deck when it
+is already in one, is refused before the call; `/place` moves an item. An
+aspect, Rite, weapon or XP card going into Base needs `"base_only": true` on the
+inserted row or on its deck entry, a mark stripped before the call. See
+`azoth_logic/placement.py`.
 
 ### Deck entries
 
@@ -276,8 +298,11 @@ fallback snapshot knows about it.
    that what landed is what you meant.
 5. Verify with `/show` — note it omits `actions`,
    `triggers` and `properties`, so check those in the database directly.
-6. Add to a deck if it should be draftable — `add_to_decks` in the same file,
-   `/add_to_deck`, or the `deck` parameter on a `create_*` command. **Content not in a deck never appears in
-   the game.**
+6. Put it in **one pool deck** if it should be draftable: Base, one pack, or Staging
+   (`docs/COMMANDS.md` § Deck curation). `add_to_decks` in the same file (the
+   section, or a list of deck ids on each new row), or `/place` afterwards.
+   Pick the pack deliberately: an item in Base is dealt from the tutorial's
+   first shop, so an aspect, Rite, weapon or XP card there is refused without
+   `"base_only": true`. **Content not in a deck never appears in the game.**
 7. Trigger an asset re-export in the game repo when convenient, to resync the
    fallback snapshot.

@@ -830,7 +830,7 @@ Two columns that surface only through `decks_with_contents`, verified 2026-08-26
 | `weight` | Set on **14 of 379** rows, all in deck 32 "Reactants" — which is archived. Values 0.01–2.0 |
 
 **Neither is consumed by gameplay.** `Utils.pick_random_weighted()` is the only
-weight-aware picker and it has no callers. AzothBot's `add_to_deck()` does not
+weight-aware picker and it has no callers. AzothBot's `/place` (`homes.place_apply`) does not
 write either column, which is therefore *not* currently a bug — but it would
 become one the moment weight is wired into drafting, because 365 of 379 rows are
 NULL.

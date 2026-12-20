@@ -31,7 +31,7 @@ azoth_commands/
   content.py                /show, /render and /rules, across all content types
   search.py                 /search
   heroes.py                 RETIRED -- attacher deliberately not called
-  misc.py                   /bulk_apply (via azoth_logic/bulk_apply), /bulk_add_to_deck
+  misc.py                   /bulk_apply (via azoth_logic/bulk_apply)
   stats.py                  /stats subcommands (formatting in azoth_logic/stats_format)
   daily_update.py           Scheduled analytics reports + its background task
   announcements.py          /announce (checks in azoth_logic/announcements)
@@ -54,8 +54,8 @@ azoth_logic/
                             plus the deck-membership liveness filter
   content_search.py         The filters behind /search
   rite_schema.py            Which side of the events -> rites rename the database is on
-  bulk_report.py            Diffs and summaries for /bulk_apply and /bulk_add_to_deck
-  deck_staging.py           /stage and /merge_staging: which decks an item leaves or joins, and the move
+  bulk_report.py            Diffs and summaries for /bulk_apply
+  placement.py              One pool deck per item: /place, /remove, and /bulk_apply's check
   bulk_apply.py             The transactional write itself -- one RPC, one transaction
   taxonomy.py               Elements, card types, attributes, deck types -- was six tables
   upgrades.py               What a card becomes when it upgrades; mirrors the engine
@@ -300,10 +300,10 @@ reference rather than a bare name:
 ```
 
 `encode_item_ref` / `parse_item_ref` / `make_item_label` handle this.
-`add_to_deck` and `remove_from_deck` accept either form; a raw typed name falls
-back to `_resolve_name_to_ref`, which takes the **first match** in the priority
-order `card, aspect, rite`. That fallback is legacy and can
-pick the wrong item — always select from autocomplete.
+`/place` and `/remove` (`placement.resolve_item`) accept either form; a raw typed
+name must match exactly one card, aspect or rite, and one matching several is
+refused. The old first-match fallback (`_resolve_name_to_ref`, which could move
+the wrong item) went with `/add_to_deck` 2026-12-20.
 
 ## Autocomplete
 
@@ -356,9 +356,9 @@ fixed; the rest are still open.
 | ~~`soft_delete_record` always returned `None`~~ | `supabase_helpers.py` | **Fixed 2026-08-26** — `/delete_deck` and `/delete_hero` reported failure on every success |
 | `game_stats` table does not exist | `stats.py` version autocomplete | Autocomplete always returns nothing. Now logs the reason to the console |
 | ~~Leaderboard sorts client-side after a capped fetch~~ | `stats.py` | **Fixed**: `limit` is pushed to the server, and since 2026-09-29 `fetch_all` pages past the 1000-row cap |
-| Hardcoded deck IDs | `decks.py` `postpone` | Pins the "Removed" decks' ids (26, 27). **Hidden 2026-08-27** — the bug is parked, not fixed. `/stage` and `/merge_staging` had the same bug (IDs 20/21/22/3, with 22 "Testing Fates" under a constant named `ASPECT_DECK_ID`) and were **rebuilt 2026-10-13** deriving their decks from `type`/`usage_type` and their contents (`azoth_logic/deck_staging.py`); do the same before restoring it |
+| Hardcoded deck IDs | `decks.py` `postpone` | Pins the "Removed" decks' ids (26, 27). **Hidden 2026-08-27** — the bug is parked, not fixed. `/stage` and `/merge_staging` had the same bug and were rebuilt 2026-10-13, then replaced 2026-12-20 by `/place` / `/remove` (`azoth_logic/placement.py`), which cover benching; delete it rather than restore it |
 | Six pseudo-docstrings placed above `def` | `supabase_helpers.py` | Not real docstrings; `help()` shows nothing |
 | Stale comment | `supabase_storage.py` `download_image` | Says "timestamped filename"; it writes a flat name |
-| `add_to_deck` never sets `position` or `weight` | `supabase_helpers.py` | Bot-added deck entries take column defaults; `weight` appears to be draft probability |
+| `/place` never sets `position` or `weight` | `azoth_logic/placement.py` | Bot-added deck entries take column defaults. Every live deck row has a null `weight` (2026-12-20), so nothing is lost today |
 | ~~No tests, no linter config~~ | — | **Fixed 2026-08-26/27** — 620 pytest tests; `test_command_registration.py` runs `pyflakes` over the whole tree. Still no CI |
 | ~~The render cache grows without bound~~ | — | **Fixed 2026-08-27** — size-capped LRU eviction on write (art 300 MB, renders 400 MB), and `/cache` now reaches `stats()` / `clear()`. See [CARD_RENDERING.md § Eviction](CARD_RENDERING.md#eviction) |

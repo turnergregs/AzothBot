@@ -1126,7 +1126,7 @@ The capture turned up a ninth view nobody was tracking: **`decks_with_contents`*
 which inlines deck contents as JSON and is consumed by the game / Codex editor,
 not by AzothBot. It is also the only place `deck_contents.position` and
 `deck_contents.weight` appear — two columns documented nowhere, and which
-AzothBot's `add_to_deck()` never sets.
+AzothBot's `/place` (`homes.place_apply`) never sets.
 
 Re-run the capture query after any view change:
 

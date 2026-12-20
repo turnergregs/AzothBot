@@ -25,10 +25,8 @@ def add_aspect_commands(cls):
 		name: str = SlashOption(description="Aspect name"),
 		text: str = SlashOption(description="Aspect rules text"),
 		image: str = SlashOption(description="Name of existing image to use in aspectimages", required=False),
-		deck: str = SlashOption(description="Optional deck to add this aspect to", required=False, autocomplete=True),
-		quantity: int = SlashOption(description="Number of copies to add to deck", required=False, default=1),
 	):
-		from supabase_helpers import create_record, add_to_deck
+		from supabase_helpers import create_record
 
 		# No `attunement`. Aspects have no per-card cost -- every one is a single
 		# slot on the aspect bar, capped by the max_attunement stat.
@@ -50,17 +48,8 @@ def add_aspect_commands(cls):
 
 		created_record = created[0]
 
-		# Optionally add to deck
-		if deck:
-			from supabase_helpers import find_deck
-			deck_name = deck
-			deck, problem = find_deck(deck_name)
-			if problem:
-				return f"✅ Created `{name}`, but did not add it to a deck: {problem}"
-
-			success, result = add_to_deck(deck, name, quantity)
-			if not success:
-				return f"✅ Created `{name}`, but could not add to deck named `{deck_name}`:\n{result}."
+		# Not live yet: in no deck until `/place` puts it in one (the `deck`
+		# and `quantity` options went with `/add_to_deck`, 2026-12-20).
 
 		# Generate and upload image
 		# upload_success, file_path = generate_and_upload_image(created_record, bucket)
@@ -85,7 +74,8 @@ def add_aspect_commands(cls):
 		# 	file=nextcord.File(render_path)
 		# )
 
-		return f"✅ Created `{name}`:\n```json\n{json.dumps(created_record, indent=2)}\n```"
+		return (f"✅ Created `{name}`. It is in no deck yet: put it in one with `/place`.\n"
+		        f"```json\n{json.dumps(created_record, indent=2)}\n```")
 
 
 	@nextcord.slash_command(name="update_aspect", description="Update fields on an existing aspect.", guild_ids=[DEV_GUILD_ID])
@@ -177,24 +167,6 @@ def add_aspect_commands(cls):
 	async def autocomplete_aspect_name(self, interaction: Interaction, input: str):
 		matches = content_index.names("aspect", input)
 		await interaction.response.send_autocomplete(matches[:25])
-
-
-	@create_aspect_cmd.on_autocomplete("deck")
-	async def autocomplete_fate_decks(self, interaction: Interaction, input: str):
-		from azoth_commands.autocomplete import autocomplete_from_table
-
-		# Every unarchived deck. This used to filter on `decks.content_type`,
-		# which was dropped 2026-08-27 -- `deck_contents` carries the type per
-		# ROW, so a deck can hold anything and there is no deck-level type to
-		# filter on any more.
-		suggestions = autocomplete_from_table(
-			table_name="decks",
-			input=input,
-			column="name",
-			filters={"archived_at": None}
-		)
-
-		await interaction.response.send_autocomplete(suggestions[:25])
 
 
 	cls.create_aspect_cmd = create_aspect_cmd

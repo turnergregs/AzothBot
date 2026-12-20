@@ -30,10 +30,8 @@ def add_card_commands(cls):
 		text: str = SlashOption(description="Card rules text"),
 		attributes: str = SlashOption(description="Attributes (comma-separated)", required=False),
 		subtypes: str = SlashOption(description="Subtypes (comma-separated)", required=False),
-		deck: str = SlashOption(description="Optional deck to add this card to", required=False, autocomplete=True),
-		quantity: int = SlashOption(description="Number of copies to add to deck", required=False, default=1),
 	):
-		from supabase_helpers import create_record, add_to_deck
+		from supabase_helpers import create_record
 
 		attr_list = [a.strip() for a in attributes.split(",")] if attributes else []
 		subtype_list = [s.strip() for s in subtypes.split(",")] if subtypes else []
@@ -63,17 +61,8 @@ def add_card_commands(cls):
 
 		created_record = created[0]
 
-		# Optionally add to deck
-		if deck:
-			from supabase_helpers import find_deck
-			deck_name = deck
-			deck, problem = find_deck(deck_name)
-			if problem:
-				return f"✅ Created `{name}`, but did not add it to a deck: {problem}"
-
-			success, result = add_to_deck(deck, name, quantity)
-			if not success:
-				return f"✅ Created `{name}`, but could not add to deck named `{deck_name}`:\n{result}."
+		# Not live yet: in no deck until `/place` puts it in one (the `deck`
+		# and `quantity` options went with `/add_to_deck`, 2026-12-20).
 
 		# Generate and upload image
 		upload_success, file_path = generate_and_upload_image(created_record, bucket)
@@ -97,7 +86,7 @@ def add_card_commands(cls):
 			return f"✅ Created `{name}`, but could not render it: {e}"
 
 		await interaction.followup.send(
-			content=f"✅ Created `{name}` successfully!",
+			content=f"✅ Created `{name}` successfully! It is in no deck yet: put it in one with `/place`.",
 			file=nextcord.File(io.BytesIO(data), filename=f"{to_snake_case(name)}.{ext}"))
 
 		return None
@@ -253,27 +242,10 @@ def add_card_commands(cls):
 	@update_card_cmd.on_autocomplete("name")
 	# @delete_card_cmd.on_autocomplete("name")
 	# Live cards only -- editing one the player cannot encounter is editing
-	# nothing. `/add_to_deck` is the way back for a retired card.
+	# nothing. `/place` is the way back for a retired card.
 	async def autocomplete_card_name(self, interaction: Interaction, input: str):
 		matches = content_index.names("card", input)
 		await interaction.response.send_autocomplete(matches[:25])
-
-
-	@create_card_cmd.on_autocomplete("deck")
-	async def autocomplete_card_decks(self, interaction: Interaction, input: str):
-
-		# Every unarchived deck. This used to filter on `decks.content_type`,
-		# which was dropped 2026-08-27 -- `deck_contents` carries the type per
-		# ROW, so a deck can hold anything and there is no deck-level type to
-		# filter on any more.
-		suggestions = autocomplete_from_table(
-			table_name="decks",
-			input=input,
-			column="name",
-			filters={"archived_at": None}
-		)
-
-		await interaction.response.send_autocomplete(suggestions[:25])
 
 
 	cls.create_card_cmd = create_card_cmd
