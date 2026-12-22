@@ -5,6 +5,7 @@ import os
 import re
 import json
 
+from azoth_logic import bulk_report
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -13,6 +14,37 @@ AUTHORIZED_USER_IDS = set(
 	for uid in os.getenv("AUTHORIZED_USER_IDS", "").split(",")
 	if uid.strip().isdigit()
 )
+
+# Discord refuses a message over this with a 400, which loses the whole reply.
+MAX_MESSAGE_CHARS = 2000
+
+
+def fit_message(text: str, limit: int = MAX_MESSAGE_CHARS) -> str:
+	"""`text` as one Discord message, cut with a note when it is too long.
+
+	A code block cut open is closed again, so the note stays outside it.
+	"""
+	if len(text) <= limit:
+		return text
+	note = "\n… (reply cut to fit Discord's limit)"
+	kept = text[:limit - len(note) - len("\n```")]
+	if kept.count("```") % 2:
+		kept += "\n```"
+	return kept + note
+
+
+def update_reply(name: str, before: dict, after: dict) -> str:
+	"""What an `/update_*` command changed on one row, as `field: old → new`.
+
+	Never the row itself: `upgrades` and `image_data` alone can pass Discord's
+	message limit, and the 400 that followed read as a failed update when the
+	write had already landed (2026-12-22).
+	"""
+	changes = bulk_report.diff(before, after, limit=400)
+	if not changes:
+		return f"✅ `{name}` already had those values; nothing changed."
+	return f"✅ Updated `{name}`:\n" + bulk_report.fit(changes, 1800)
+
 
 def safe_interaction(timeout=10, error_message="⚠️ Something went wrong.", require_authorized=False):
 	def decorator(func):
@@ -35,16 +67,16 @@ def safe_interaction(timeout=10, error_message="⚠️ Something went wrong.", r
 				)
 
 				if result and isinstance(result, str):
-					await interaction.followup.send(result)
+					await interaction.followup.send(fit_message(result))
 				elif result is None:
 					pass
 				else:
-					await interaction.followup.send(str(result))
+					await interaction.followup.send(fit_message(str(result)))
 
 			except asyncio.TimeoutError:
 				await interaction.followup.send("⏰ Timed out.")
 			except Exception as e:
-				await interaction.followup.send(f"{error_message}\n```{e}```")
+				await interaction.followup.send(fit_message(f"{error_message}\n```{e}```"))
 
 		return wrapper
 	return decorator

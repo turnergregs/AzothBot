@@ -2,7 +2,7 @@ import asyncio
 import json
 import nextcord
 from nextcord import SlashOption, Interaction
-from azoth_commands.helpers import pack_fields_into_embeds, safe_interaction, missing_asset_hint
+from azoth_commands.helpers import pack_fields_into_embeds, safe_interaction, missing_asset_hint, update_reply
 from azoth_commands.autocomplete import autocomplete_from_table
 from azoth_logic import taxonomy
 from constants import DEV_GUILD_ID, BOT_PLAYER_ID
@@ -70,13 +70,11 @@ def add_deck_commands(cls):
 		if usage_type: update_data["usage_type"] = usage_type
 		if archived is not None: update_data["archived_at"] = datetime.utcnow().isoformat() if archived else None
 
-		record = record | update_data
-
 		result = update_record(TABLE_NAME, record["id"], update_data)
 		if not result:
 			return f"❌ Failed to update {MODEL_NAME} `{name}`."
 
-		return f"✅ Updated `{name}`:\n```json\n{json.dumps(result[0], indent=2)}\n```"
+		return update_reply(name, record, result[0])
 
 
 	# ------------------------------------------------------------------

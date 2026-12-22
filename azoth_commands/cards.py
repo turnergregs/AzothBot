@@ -2,7 +2,7 @@ import asyncio
 import io
 import nextcord
 from nextcord import SlashOption, Interaction
-from azoth_commands.helpers import safe_interaction, generate_and_upload_image, record_to_json, to_snake_case
+from azoth_commands.helpers import safe_interaction, generate_and_upload_image, to_snake_case, update_reply
 from azoth_commands.autocomplete import autocomplete_from_table
 from constants import DEV_GUILD_ID, BOT_PLAYER_ID, ASSET_BUCKET_NAMES
 from supabase_helpers import fetch_all, update_record
@@ -168,7 +168,7 @@ def add_card_commands(cls):
 								   filename=f"{to_snake_case(new_name or name)}.{ext}"))
 			return None
 
-		return f"✅ Updated `{name}`:\n```json\n{record_to_json(result[0])}\n```"
+		return update_reply(name, matches[0], result[0])
 
 
 	# ------------------------------------------------------------------

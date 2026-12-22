@@ -1,10 +1,13 @@
 """Tests for the smaller helper layers: key-role detection, autocomplete
 degradation, and filename slugging."""
+import asyncio
+
 import pytest
 
 from supabase_client import _decode_key_role
 from azoth_commands import autocomplete as ac
-from azoth_commands.helpers import to_snake_case, get_local_image_path
+from azoth_commands.helpers import (MAX_MESSAGE_CHARS, get_local_image_path, safe_interaction,
+                                    to_snake_case, update_reply)
 from supabase_storage import generate_image_filename, generate_local_filename
 import supabase_helpers as h
 
@@ -202,3 +205,49 @@ def test_windows_paths_are_recognised():
     """The bot is deployed on Windows, where the separator is a backslash."""
     err = FileNotFoundError(r"C:\bot\assets\card_art\backgrounds\aspect_background.png")
     assert "BackgroundExportTool" in missing_asset_hint(err)
+
+
+# ---------------------------------------------------------------------------
+# Replies that fit in one message
+# ---------------------------------------------------------------------------
+# /update_card printed the whole row, so a card with long jsonb got a 400 from
+# Discord and "Failed to update card" AFTER the write had landed (2026-12-22).
+
+def test_an_update_reply_names_the_change_and_not_the_row():
+    before = {"id": 1, "valence": 2, "text": "Same", "upgrades": [{"x": "y" * 5000}]}
+    after = before | {"valence": 3, "updated_at": "now"}
+    assert update_reply("Card", before, after) == "✅ Updated `Card`:\n`valence`: 2 → 3"
+
+
+def test_an_update_reply_fits_however_much_changed():
+    before = {f"field_{i}": "a" * 3000 for i in range(20)}
+    after = {field: "b" * 3000 for field in before}
+    reply = update_reply("Card", before, after)
+    assert len(reply) <= MAX_MESSAGE_CHARS
+    assert "more" in reply
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_long_reply_is_cut_rather_than_refused(fails):
+    sent = []
+
+    class Interaction:
+        class response:
+            async def defer():
+                pass
+
+        class followup:
+            async def send(content):
+                sent.append(content)
+
+    @safe_interaction()
+    async def command(self, interaction):
+        if fails:
+            raise ValueError("x" * 5000)
+        return "```" + "x" * 5000 + "```"
+
+    asyncio.run(command(None, Interaction))
+    assert len(sent) == 1
+    assert len(sent[0]) <= MAX_MESSAGE_CHARS
+    assert sent[0].count("```") == 2
+    assert "cut to fit" in sent[0]

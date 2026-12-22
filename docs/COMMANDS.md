@@ -173,6 +173,10 @@ database directly" — for the fields that actually define the mechanic.
   existing image is kept. When it does, the newly uploaded art is dropped from
   the render cache first — Storage names are flat and upserting, so the same
   filename now holds different bytes.
+- Every `/update_*` replies with only the fields it changed, `old → new`
+  (`helpers.update_reply`, 2026-12-22). They used to print the whole row, and a
+  card with long `upgrades` or `image_data` went past Discord's 2000-char limit,
+  so the reply said the update failed after it had been saved.
 - `create_card` and `update_card` (with `regenerate_image`) reply with the
   rendered card. To look one up without touching it, use `/show` or `/render`.
 - To read `actions`, `triggers` or `properties`, use **`/rules`**. `/show` omits

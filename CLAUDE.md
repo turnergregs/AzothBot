@@ -199,7 +199,7 @@ always-on. See `docs/DEPLOYMENT.md`.
 
 ## Testing
 
-**pytest, 1324 tests, all offline** (`docs/TESTING.md`):
+**pytest, 1328 tests, all offline** (`docs/TESTING.md`):
 
 ```bash
 .venv/bin/python -m pytest

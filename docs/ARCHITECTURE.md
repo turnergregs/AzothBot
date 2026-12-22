@@ -144,7 +144,8 @@ things:
 | **Error capture** | Catches everything and posts the exception in a code block |
 
 A command **returns a string** rather than sending it; the decorator posts it as
-a followup. Commands that send their own files or embeds return `None`.
+a followup, cut with a note if it is past Discord's 2000 characters
+(`fit_message`; errors too). Commands that send their own files or embeds return `None`.
 
 > **`require_authorized` is the security boundary.** The deployed bot holds a
 > service-role Supabase key, so RLS provides no protection whatsoever — this

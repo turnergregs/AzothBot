@@ -39,9 +39,9 @@ _IGNORED = ("updated_at", "created_at", "created_by", "id", "visuals")
 MAX_VALUE_CHARS = 60
 
 
-def _short(value) -> str:
+def _short(value, limit: int = MAX_VALUE_CHARS) -> str:
     text = "∅" if value in (None, "", [], {}) else str(value)
-    return text if len(text) <= MAX_VALUE_CHARS else text[:MAX_VALUE_CHARS - 1] + "…"
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def _face(value) -> str:
@@ -58,7 +58,7 @@ def _face(value) -> str:
             f"valence {value.get('valence', '?')}")
 
 
-def describe_change(field: str, old, new) -> str | None:
+def describe_change(field: str, old, new, limit: int = MAX_VALUE_CHARS) -> str | None:
     """One line of diff, or None when nothing changed.
 
     Truncated, because one long rules text should not push every other change
@@ -68,10 +68,10 @@ def describe_change(field: str, old, new) -> str | None:
         return None
     if field == "split":
         return f"`{field}`: {_face(old)} → {_face(new)}"
-    return f"`{field}`: {_short(old)} → {_short(new)}"
+    return f"`{field}`: {_short(old, limit)} → {_short(new, limit)}"
 
 
-def diff(before: dict, after: dict) -> list:
+def diff(before: dict, after: dict, limit: int = MAX_VALUE_CHARS) -> list:
     """What the update altered, as a reader needs it.
 
     Two tiers, because the old flat diff buried the readable changes under the
@@ -90,6 +90,9 @@ def diff(before: dict, after: dict) -> list:
     ⚠️ The corollary is deliberate: when the text DID change, a blob edit is not
     reported at all. A payload that rewrites the text and clears `properties` by
     accident reads as a text edit. That is the cost of the collapse.
+
+    `limit` is the most characters of a value to print: short for a bulk report,
+    longer when the reply is about one row (`helpers.update_reply`).
     """
     lines, quiet = [], []
     for field in after:
@@ -101,7 +104,7 @@ def diff(before: dict, after: dict) -> list:
         if field in _QUIET:
             quiet.append(field)
             continue
-        line = describe_change(field, old, new)
+        line = describe_change(field, old, new, limit)
         if line:
             lines.append(line)
 
