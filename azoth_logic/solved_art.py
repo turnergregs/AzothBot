@@ -38,10 +38,11 @@ from functools import lru_cache
 import numpy as np
 
 from azoth_logic import procedural_art as pa
+from azoth_logic import solved_zones
 
 # ArtVisuals.SOLVED_VERSION; ModeSet's defaults and tiers; OutlineModes' ties.
 SOLVED_VERSION = 2
-SOLVER_VERSION = 3  # 3: mirrored pieces join their reflections smoothly (mirror_join)
+SOLVER_VERSION = 4  # 4: an outline's turned copies join with the whole blend
 DEFAULT_GRID = 64
 DEFAULT_TIER = 30
 TIER_STEP = 10
@@ -56,6 +57,8 @@ QUAD_FADE = 0.02
 # ModeMix.PARTNERS.
 PARTNERS = 2
 SOLVE_CACHE = 64
+# ModeSet.TURN_KIND_CUT.
+TURN_KIND_CUT = 0.85
 
 SILHOUETTE_PIECES = {
     "circle": [{"shape": "circle", "at": [0, 0], "size": [0.95, 0.95]}],
@@ -302,7 +305,9 @@ def godot_half(values) -> np.ndarray:
 @lru_cache(maxsize=SOLVE_CACHE)
 def _solved(outline_json: str, roundness: float, grid: int, tier: int) -> dict:
     outline = json.loads(outline_json)
-    return solve_mask(mask_of_outline(outline, grid, roundness), tier)
+    solved = solve_mask(mask_of_outline(outline, grid, roundness), tier)
+    solved["turn_kinds"] = turn_kinds(solved["modes"], grid, pa.turns_of(outline))
+    return solved
 
 
 def mode_set(look: dict) -> dict:
@@ -311,11 +316,32 @@ def mode_set(look: dict) -> dict:
                    int(look["grid"]), int(look["modes"]))
 
 
+def turn_kinds(modes: list, grid: int, turns: int) -> list:
+    """ModeSet.turn_kinds: per mode, how it goes round an outline that repeats:
+    1 the same a `turns`th of a turn round, -1 its sign swapped (even turns
+    only), 0 one of a pair that turns into a mix. All 1 without turns."""
+    if turns <= 1:
+        return [1] * len(modes)
+    centres = (np.arange(grid) + 0.5) * 2.0 / grid - 1.0
+    xs, ys = np.meshgrid(centres, -centres)
+    c, s = np.cos(2.0 * np.pi / turns), np.sin(2.0 * np.pi / turns)
+    out = []
+    for mode in modes:
+        values = mode.reshape(grid, grid).astype(np.float64)
+        together = float(np.sum(values * sample(values, grid, c * xs - s * ys, s * xs + c * ys)))
+        alike = together / max(float(np.sum(values * values)), 1e-12)
+        out.append(1 if alike > TURN_KIND_CUT else -1 if turns % 2 == 0 and alike < -TURN_KIND_CUT else 0)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # What ArtVisuals binds (ModeMix, solved_frame)
 # ---------------------------------------------------------------------------
 
-def same_kind(parities, lead: int, mode: int) -> bool:
+def same_kind(solved: dict, lead: int, mode: int) -> bool:
+    kinds, parities = solved["turn_kinds"], solved["parities"]
+    if kinds[lead - 1] != kinds[mode - 1]:
+        return False
     a, b = parities[lead - 1], parities[mode - 1]
     return a == 0 or b == 0 or a == b
 
@@ -326,9 +352,9 @@ def default_partners(solved: dict, base: list, how_many: int = PARTNERS) -> list
     lead = lead_of(base)
     if lead < 1:
         return []
-    values, parities = solved["values"], solved["parities"]
+    values = solved["values"]
     taken = {m for m, _ in base}
-    choices = [m for m in range(1, len(values) + 1) if m not in taken and same_kind(parities, lead, m)]
+    choices = [m for m in range(1, len(values) + 1) if m not in taken and same_kind(solved, lead, m)]
     choices.sort(key=lambda m: (abs(values[m - 1] - values[lead - 1]), m))
     return choices[:how_many]
 
@@ -339,16 +365,27 @@ def base_field(solved: dict, base: list) -> np.ndarray:
     total = np.zeros_like(modes[0]) if modes else np.zeros(0, dtype=np.float32)
     for mode, weight in base:
         if 1 <= mode <= len(modes):
-            total = (total + np.float32(weight) * modes[mode - 1]).astype(np.float32)
+            total = (total + weight * modes[mode - 1].astype(np.float64)).astype(np.float32)
     return total
 
 
-def solved_frame(field: np.ndarray, peak: float, grid: int, gap: float):
-    """ArtVisuals.solved_frame: the square holding the ink (|field| >= gap * peak),
-    padded, as (x, y, half-width); the whole quad with none."""
+def wobble_reach(solved: dict, partners: list, departure: float, size: int) -> np.ndarray:
+    """ArtVisuals._wobble_reach: how far the partners can move each pixel, in
+    shares of the base's peak."""
+    reach = np.zeros(size, dtype=np.float32)
+    if departure > 0.0:
+        for mode in partners:
+            reach = (reach + np.abs(solved["modes"][mode - 1].astype(np.float64)) * departure).astype(np.float32)
+    return reach
+
+
+def solved_frame(field: np.ndarray, peak: float, grid: int, gap: float, reach=0.0):
+    """ArtVisuals.solved_frame: the square holding everywhere the ink can get to
+    as it wobbles (|field| + reach * peak >= gap * peak), padded, as (x, y,
+    half-width); the whole quad with none."""
     if peak <= 0.0:
         return (0.0, 0.0, 1.0)
-    inked = np.abs(field.reshape(grid, grid)) >= gap * peak
+    inked = (np.abs(field.astype(np.float64)) + reach * peak >= gap * peak).reshape(grid, grid)
     if not inked.any():
         return (0.0, 0.0, 1.0)
     rows, cols = np.nonzero(inked)
@@ -377,6 +414,27 @@ def sample(values: np.ndarray, grid: int, px, py):
     top = image[y0, x0] + (image[y0, x1] - image[y0, x0]) * fx
     bottom = image[y1, x0] + (image[y1, x1] - image[y1, x0]) * fx
     return top + (bottom - top) * fy
+
+
+def sample_smooth(values: np.ndarray, grid: int, px, py):
+    """The shader's art_mode_at: the grid at (px, py) through a cubic B-spline, so
+    a 64 x 64 mode's texels don't show in the ink's edges. Its four bilinear
+    taps are these sixteen weighted texels, clamped at the grid's edge."""
+    image = values.reshape(grid, grid).astype(np.float64)
+
+    def weights(g):
+        cell = np.floor(g)
+        f = g - cell
+        return cell.astype(int), ((1.0 - f) ** 3 / 6.0, (3.0 * f ** 3 - 6.0 * f ** 2 + 4.0) / 6.0,
+                                  (-3.0 * f ** 3 + 3.0 * f ** 2 + 3.0 * f + 1.0) / 6.0, f ** 3 / 6.0)
+    x, wx = weights((np.asarray(px) + 1.0) * 0.5 * grid - 0.5)
+    y, wy = weights((1.0 - np.asarray(py)) * 0.5 * grid - 0.5)
+    total = 0.0
+    for j in range(4):
+        row = np.clip(y + j - 1, 0, grid - 1)
+        for i in range(4):
+            total = total + wy[j] * wx[i] * image[row, np.clip(x + i - 1, 0, grid - 1)]
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -411,7 +469,13 @@ class SolvedField:
         self.partners = partners[:PARTNERS]
         field = base_field(solved, base) if count else np.zeros(grid * grid, dtype=np.float32)
         self.peak = max(float(np.abs(field).max()) if field.size else 0.0, 1e-6)
-        self.frame = solved_frame(field, self.peak, grid, self.gap)
+        self.frame = solved_frame(field, self.peak, grid, self.gap,
+                                  wobble_reach(solved, self.partners, self.departure, grid * grid))
+        lead = lead_of(base)
+        self.zone_grid = grid
+        self.zone_map = solved_zones.zone_map(
+            field, grid, self.peak * self.gap, look.get("fill"), pa.turns_of(look["outline"]),
+            solved["mirrored"], solved["parities"][lead - 1] < 0) if count else None
         qx = (self.u - 0.5) * 2.0
         qy = -((self.v - 0.5) * 2.0)
         fx, fy, fz = self.frame
@@ -421,9 +485,9 @@ class SolvedField:
             * pa._smoothstep(0.0, QUAD_FADE, 1.0 - np.maximum(np.abs(self.px), np.abs(self.py)))
         self.base_values = np.zeros_like(self.u)
         for mode, weight in base:
-            self.base_values = self.base_values + weight * sample(solved["modes"][mode - 1], grid, self.px, self.py)
+            self.base_values = self.base_values + weight * sample_smooth(solved["modes"][mode - 1], grid, self.px, self.py)
         self.base_values = self.base_values / self.peak
-        self.partner_values = [sample(solved["modes"][m - 1], grid, self.px, self.py) for m in self.partners]
+        self.partner_values = [sample_smooth(solved["modes"][m - 1], grid, self.px, self.py) for m in self.partners]
 
     def at(self, t: float) -> np.ndarray:
         total = self.base_values
@@ -439,6 +503,10 @@ class SolvedField:
             secondary = np.zeros(field.shape, dtype=bool)
         elif self.fill == 1:
             secondary = np.ones(field.shape, dtype=bool)
+        elif self.zone_map is not None:
+            secondary = sample(self.zone_map, self.zone_grid, self.px, self.py) > 0.5
+        elif self.fill >= 8:
+            secondary = (field > 0.0) == (self.fill == 8)
         elif self.fill >= 6:
             secondary = pa.outline_zone(self.look["outline"], self.px, self.py,
                                         float(self.look["roundness"])) == (self.fill == 6)

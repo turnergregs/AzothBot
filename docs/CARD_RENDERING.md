@@ -349,6 +349,7 @@ renders as a silent gap, so `Upgraded -> Aspect` came out as `Upgraded   Aspect`
 | `azoth_logic/eigenfunction_art.py` | `.exr` art — the port of `split_card_image.gdshader` — and `item_frames` / `item_still`, which pick an item's art source |
 | `azoth_logic/procedural_art.py` | Procedural art (`image_data.art`) — the port of `procedural_art.gdshaderinc` and `ArtVisuals`. See [Procedural art](#procedural-art) |
 | `azoth_logic/solved_art.py` | Solved art (`image_data.art` version 2): the game's outline solver (`OutlineModes`, `ModeSet`), the combination helpers it needs (`ModeMix`) and `art_field`'s solved branch. See [Solved art](#solved-art) |
+| `azoth_logic/solved_zones.py` | Solved art's colour zone map (`SolvedZones`): mirror colours and the main share |
 | `azoth_logic/rite_background.py` | A rite's procedural background (`image_data.background`) — `reactant_card.gdshader`'s procedural branch and `RiteVisuals`' frames. See [Procedural rite backgrounds](#procedural-rite-backgrounds) |
 | `azoth_logic/card_render.py` | Composites the face; PNG and GIF output |
 | `tools/sync_assets.py` | Refreshes vendored art from a local azoth checkout |
@@ -459,14 +460,25 @@ Nothing big is stored; every machine solves the outline, so the bot does too.
 - **`SolvedField` has `Field`'s interface** (`at(t)`, `zone(z)`), and
   `procedural_art.field_for` picks it by version, so `eigenfunction_art`
   draws both. It is the shader's `art_solved_waves`: framed on its ink
-  (`solved_frame`, as the game crops), the base divided by its peak, two
+  (`solved_frame`, as the game crops, on everywhere the wobble can take it),
+  each mode read through the shader's cubic B-spline (`sample_smooth`), the
+  base divided by its peak, two
   partners (the look's, or `ModeMix`'s rule) wobbling it by `departure`, the
   outline's own edge faded over 0.015.
+- **Outlines that repeat** (`turns`, 2026-12-23): every piece is also drawn
+  turned round the middle (`procedural_art._piece_symmetric`), and partners
+  keep to modes that turn the same way (`turn_kinds`). The game added `turns`
+  on 2026-11-19 and the bot ignored it until a month later, so those cards
+  drew as a different shape, with nothing failing: **a new key in the game's
+  `image_data.art` is silently ignored here until it is ported.**
+- **Mirror colours and the main share** (`fill.base` `mirror`, `fill.main`,
+  2026-12-23): `solved_zones.py` colours whole islands into a zone map, as the
+  game's `SolvedZones` does.
 - **Verified against the game**: `tests/test_solved_art.py` and
   `tests/fixtures/solved_art_reference.json` (the azoth repo's
-  `tools/SolvedArtReference.tscn`, headless): five looks (one mode, a mix,
+  `tools/SolvedArtReference.tscn`, headless): eleven looks (one mode, a mix,
   chosen partners with colour by piece, an unmirrored outline, a tied pair
-  turned) whose sets match exactly and whose fields and zones match the game's
+  turned, three repeating outlines, three zone maps) whose sets match exactly and whose fields and zones match the game's
   formula. **Regenerate the fixture when the game's solver changes** (its
   `solver_version`, which the test checks).
 - **Cost**: a solve at the game's 64 grid takes 0.3-0.6 s for a mirrored

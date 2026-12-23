@@ -92,7 +92,7 @@ DEFAULT_ART = {
     "fill": {"base": "sign"},
 }
 FILL_BASES = ("off", "on", "sign", "sign_inverted", "centre", "centre_inverted",
-              "parts", "parts_inverted")
+              "parts", "parts_inverted", "mirror", "mirror_inverted")
 # A custom outline (ArtOutline in the game, docs/OUTLINE_ART_PLAN.md): the
 # silhouette a look names when its `outline` holds pieces.
 CUSTOM = "custom"
@@ -107,6 +107,10 @@ OUTLINE_DEFAULT_BLEND = 0.12
 MIRROR_JOIN_MIN = 0.1
 MIRROR_PROBE_RINGS = (0.0, 0.5, 1.0)
 MIRROR_PROBE_ANGLES = 12
+# ArtOutline.MAX_TURNS and TURN_EXACT: how often an outline may repeat round the
+# middle, and how far apart a piece's turned copies count as the same shape.
+OUTLINE_MAX_TURNS = 8
+TURN_EXACT = 0.0001
 # ArtOutline.fit's sampling, matched so both draw the same fit.
 FIT_ROWS, FIT_SAMPLES, FIT_EXTENT_ROWS = 48, 49, 25
 
@@ -278,11 +282,20 @@ def read_outline(outline) -> dict:
     if not isinstance(outline, dict) or not isinstance(outline.get("pieces"), list):
         return {}
     pieces = [p for p in (read_piece(e) for e in outline["pieces"]) if p][:OUTLINE_MAX_PIECES]
-    return {
+    out = {
         "mirror": bool(outline.get("mirror", True)),
         "blend": _clamp(float(outline.get("blend", OUTLINE_DEFAULT_BLEND)), 0.0, OUTLINE_BLEND_MAX),
         "pieces": pieces,
     }
+    turns = turns_of(outline)
+    if turns > 1:
+        out["turns"] = turns
+    return out
+
+
+def turns_of(outline: dict) -> int:
+    """ArtOutline.turns_of: how many times the outline repeats round the middle."""
+    return _clamp(int(outline.get("turns", 1)), 1, OUTLINE_MAX_TURNS)
 
 
 def fill_index(look: dict) -> int:
@@ -521,10 +534,8 @@ def _piece_distance(piece: dict, px, py, r):
     return _sd_hexagon(lx / sx, ly / sy, r) * m
 
 
-def mirror_asymmetry(piece: dict, r) -> float:
-    """ArtOutline.mirror_asymmetry: the most the piece's distance and its
-    reflection's differ, probed at its centre and on rings round it. 0 for a
-    piece on the mirror line that is its own mirror image."""
+def _probes(piece: dict):
+    """Where the asymmetries are measured: the piece's centre and rings round it."""
     ax, ay = piece["at"]
     reach = max(piece["size"][0], piece["size"][1])
     xs, ys = [], []
@@ -533,8 +544,24 @@ def mirror_asymmetry(piece: dict, r) -> float:
             angle = 2.0 * np.pi * j / MIRROR_PROBE_ANGLES
             xs.append(ax + np.cos(angle) * reach * ring)
             ys.append(ay + np.sin(angle) * reach * ring)
-    xs, ys = np.array(xs), np.array(ys)
+    return np.array(xs), np.array(ys)
+
+
+def mirror_asymmetry(piece: dict, r) -> float:
+    """ArtOutline.mirror_asymmetry: the most the piece's distance and its
+    reflection's differ over its probes. 0 for a piece on the mirror line that
+    is its own mirror image."""
+    xs, ys = _probes(piece)
     return float(np.max(np.abs(_piece_distance(piece, xs, ys, r) - _piece_distance(piece, -xs, ys, r))))
+
+
+def turn_asymmetry(piece: dict, r, turns: int) -> float:
+    """ArtOutline.turn_asymmetry: how far the piece is from being its own copy a
+    `turns`th of a turn round the middle. 0 for a circle in the middle."""
+    xs, ys = _probes(piece)
+    c, s = np.cos(2.0 * np.pi / turns), np.sin(2.0 * np.pi / turns)
+    return float(np.max(np.abs(_piece_distance(piece, xs, ys, r)
+                               - _piece_distance(piece, c * xs - s * ys, s * xs + c * ys, r))))
 
 
 def mirror_join(outline: dict, piece: dict, r) -> float:
@@ -560,6 +587,29 @@ def _piece_mirrored(piece: dict, px, py, r, outline: dict):
     return e + (d - e) * h - k * h * (1.0 - h)
 
 
+def _piece_symmetric(piece: dict, px, py, r, outline: dict):
+    """art_piece_symmetric: the piece with its reflection, and every turned copy
+    of the two, joined smallest first so the outline is exactly symmetric. The
+    copies join with the outline's whole blend unless they are the same shape."""
+    turns = turns_of(outline)
+    if turns <= 1:
+        return _piece_mirrored(piece, px, py, r, outline)
+    copies = []
+    for t in range(turns):
+        a = -2.0 * np.pi * t / turns
+        c, s = np.cos(a), np.sin(a)
+        copies.append(_piece_mirrored(piece, c * px - s * py, s * px + c * py, r, outline))
+    copies = np.sort(np.stack(copies), axis=0)
+    if turn_asymmetry(piece, r, turns) <= TURN_EXACT:
+        return copies[0]
+    k = max(outline.get("blend", OUTLINE_DEFAULT_BLEND), MIRROR_JOIN_MIN)
+    d = copies[0]
+    for e in copies[1:]:
+        h = np.clip(0.5 + 0.5 * (e - d) / k, 0.0, 1.0)
+        d = e + (d - e) * h - k * h * (1.0 - h)
+    return d
+
+
 def outline_distance(outline: dict, px, py, roundness: float):
     """art_sd_outline: added pieces smooth-joined, cut pieces smooth-subtracted."""
     r = min(max(roundness, 0.0), 0.33)
@@ -569,7 +619,7 @@ def outline_distance(outline: dict, px, py, roundness: float):
     for piece in outline.get("pieces", []):
         if piece["cut"]:
             continue
-        d = _piece_mirrored(piece, px, py, r, outline)
+        d = _piece_symmetric(piece, px, py, r, outline)
         if shape is None:
             shape = d
         else:
@@ -580,7 +630,7 @@ def outline_distance(outline: dict, px, py, roundness: float):
     for piece in outline.get("pieces", []):
         if not piece["cut"]:
             continue
-        d = _piece_mirrored(piece, px, py, r, outline)
+        d = _piece_symmetric(piece, px, py, r, outline)
         h = np.clip(0.5 - 0.5 * (shape + d) / k, 0.0, 1.0)
         shape = shape + (-d - shape) * h + k * h * (1.0 - h)
     return shape
@@ -599,7 +649,7 @@ def outline_softness(outline: dict, px, py, roundness: float, softness: float):
     added = [p for p in outline.get("pieces", []) if not p["cut"]]
     if not added:
         return np.full(np.shape(px), softness)
-    ds = [_piece_mirrored(p, px, py, r, outline) for p in added]
+    ds = [_piece_symmetric(p, px, py, r, outline) for p in added]
     deepest = np.min(np.stack(ds), axis=0)
     weights = np.zeros(np.shape(px))
     thickness = np.zeros(np.shape(px))
@@ -620,7 +670,7 @@ def outline_zone(outline: dict, px, py, roundness: float):
     for piece in outline.get("pieces", []):
         if piece["cut"]:
             continue
-        d = _piece_mirrored(piece, px, py, r, outline)
+        d = _piece_symmetric(piece, px, py, r, outline)
         closer = d < best
         best = np.where(closer, d, best)
         zone = np.where(closer, piece["zone"] == 1, zone)
@@ -816,6 +866,9 @@ class Field:
             secondary = np.zeros(field.shape, dtype=bool)
         elif lk.fill == 1:
             secondary = np.ones(field.shape, dtype=bool)
+        elif lk.fill >= 8:
+            # The mirror rules are solved art's; wave art reads them as sign.
+            secondary = (field > 0.0) == (lk.fill == 8)
         elif lk.fill >= 6:
             # By the custom outline's pieces, placed as the envelope is.
             secondary = outline_zone(lk.outline, self.ex, self.ey, lk.roundness) == (lk.fill == 6)
