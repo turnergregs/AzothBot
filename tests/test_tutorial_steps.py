@@ -8,9 +8,9 @@ from azoth_logic import tutorial_steps as ts
 NOW = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)
 
 
-def game(uuid, hours_ago, *, fmt="tutorial", version="0.12.0", result="death"):
+def game(uuid, hours_ago, *, fmt="tutorial", version="0.17.0", result="death", won=0):
     return {"uuid": uuid, "started_at": (NOW - timedelta(hours=hours_ago)).isoformat(),
-            "format": fmt, "version": version, "result": result}
+            "format": fmt, "version": version, "result": result, "fights_won": won}
 
 
 def step(game_uuid, key, index, turn=1, closed=True):
@@ -52,37 +52,47 @@ def test_what_they_did_next_splits_every_ending():
                     ts.STOPPED: 1, ts.RECENT: 1}
 
 
-def test_a_replay_is_split_by_whether_it_beat_the_boss():
-    """2026-11-03: did they finish it the second time? Losing to the boss on
-    the replay is not finishing it."""
-    win = lambda g: {"game_uuid": g, "turn_index": 9, "act": 1, "boss_id": 7, "boss_result": "win"}
-    loss = lambda g: {**win(g), "boss_result": "loss"}
-    players = {"won": [game("a", 100), game("a2", 90), game("a3", 80)],
+def test_a_replay_is_split_by_whether_it_won_the_first_fight():
+    """2026-11-03: did they finish it the second time?"""
+    players = {"won": [game("a", 100), game("a2", 90), game("a3", 80, won=1)],
                "lost": [game("b", 100), game("b2", 90)],
                "left": [game("c", 100), game("c2", 90, result=None)]}
     rows = three_steps("a") + three_steps("b") + three_steps("c")
-    firsts = ts.first_tutorials(players, NOW)
-    assert sorted(ts.later_tutorials(players, firsts)) == ["a2", "a3", "b2", "c2"]
-    left = by_key(ts.build(players, rows, [win("a3"), loss("b2")], NOW))["patterns"].left
+    left = by_key(ts.build(players, rows, [], NOW))["patterns"].left
     assert (left[ts.REPLAYED_WON], left[ts.REPLAYED]) == (1, 2)
 
 
-def test_a_boss_result_ends_the_tutorial_not_a_prompt():
-    """Even with a prompt still up when the boss fight ended."""
-    turns = [{"game_uuid": "g", "turn_index": 4, "act": 1, "boss_id": 7, "boss_result": "loss"}]
+def test_a_lost_first_fight_ends_the_tutorial_not_a_prompt():
+    """Even with a prompt still up when the fight ended."""
+    turns = [{"game_uuid": "g", "turn_index": 4, "boss_id": 7, "boss_result": "loss"}]
     rows = [step("g", "intro", 1), step("g", "boss", 2, turn=4, closed=False)]
     f = ts.build({"p": [game("g", 100)]}, rows, turns, NOW)
-    assert f.boss == {ts.LOST: dict.fromkeys(ts.ENDS, 0) | {ts.STOPPED: 1}}
+    assert f.over == {ts.LOST: dict.fromkeys(ts.ENDS, 0) | {ts.STOPPED: 1}}
     assert sum(sum(s.left.values()) for s in f.steps) == 0
-    assert by_key(f)["boss"].group == "boss"
+    assert by_key(f)["boss"].group == ts.FIGHT
 
 
-def test_only_a_first_run_that_was_a_tutorial_on_a_build_with_steps_counts():
+def test_a_run_that_won_its_first_fight_is_followed_through_the_shop():
+    """REGRESSION (2026-12-26): that run is relabelled `boss_rush`, so the card
+    held only the players who left before it: 11 of 19 on 2026-12-25. A loss
+    later in the run is not the tutorial's."""
+    done = {**game("g", 100, fmt="boss_rush", won=4), "tutorial_run": True}
+    left = {**game("h", 100, fmt="boss_rush", won=1), "tutorial_run": True}
+    line = lambda g, key, i: {**step(g, key, i, turn=3), "tutorial": "boss_rush"}
+    rows = three_steps("g") + [line("g", "shop", 4), line("g", "all_learned", 5), line("g", "elites", 6)]
+    rows += three_steps("h") + [line("h", "shop", 4)]
+    turns = [{"game_uuid": "g", "turn_index": 9, "boss_id": 7, "boss_result": "loss"}]
+    f = ts.build({"p": [done], "q": [left]}, rows, turns, NOW)
+    assert f.over == {ts.FINISHED: dict.fromkeys(ts.ENDS, 0) | {ts.STOPPED: 1}}
+    assert by_key(f)["shop"].left[ts.STOPPED] == 1 and by_key(f)["shop"].group == ts.SHOP
+    assert "elites" not in by_key(f), "a line about something met later in the run"
+
+
+def test_only_a_first_run_that_was_a_tutorial_counts():
     players = {"regular": [game("r", 100, fmt="standard"), game("r2", 90)],
-               "old": [game("o", 100, version="0.11.6")],
                "going": [game("n", 1, result=None)],
                "in": [game("g", 100)]}
-    rows = three_steps("r2") + three_steps("o") + three_steps("n") + three_steps("g")
+    rows = three_steps("r2") + three_steps("n") + three_steps("g")
     assert ts.build(players, rows, [], NOW).players == 1
 
 
@@ -92,11 +102,11 @@ def test_a_run_with_no_prompt_rows_is_counted_nowhere():
     assert f.players == 1
 
 
-def test_steps_are_in_shown_order_and_filed_under_their_turn():
+def test_steps_are_in_shown_order_and_filed_under_their_part():
     """The opening prompts show at turn_count 0, before turn 1 starts."""
     f = ts.build({"p": [game("g", 100)]}, list(reversed(three_steps("g"))), [], NOW)
     assert [(s.key, s.group) for s in f.steps] == [
-        ("intro", "turn 1"), ("links", "turn 1"), ("patterns", "turn 2")]
+        ("intro", ts.TRAINING_1), ("links", ts.TRAINING_1), ("patterns", ts.TRAINING_2)]
 
 
 def test_tutorial_so_far_and_lesson_rows_are_not_steps():

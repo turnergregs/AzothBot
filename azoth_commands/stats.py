@@ -228,40 +228,30 @@ def _in_batches(table: str, columns: list, uuids: list, filters: dict,
     return rows
 
 
-def _mark_boss_wins(by_player: dict) -> None:
-    """Set `boss_won_act` on each run, the highest act whose boss turn it won,
-    and `boss_lost_act`, the highest it lost one in (2026-11-12: the paths'
-    tutorial row tells Lost to the boss from Left early).
-
-    `games.act_reached` lags a boss win (run_paths.acts_beaten says when), so a
-    tutorial left right after its act 1 boss read as Died. `boss_result` is
-    NULL on regular turns, so `win` and `loss` pick the finished boss turns."""
-    games = {g["uuid"]: g for runs in by_player.values() for g in runs if g.get("uuid")}
-    for t in _in_batches("turns", ["uuid", "game_uuid", "act", "boss_result"], sorted(games),
-                         {"boss_result": ["win", "loss"]}, key="game_uuid"):
-        g = games.get(t.get("game_uuid"))
-        if g is None or t.get("act") is None:
-            continue
-        key = "boss_won_act" if t.get("boss_result") == "win" else "boss_lost_act"
-        g[key] = max(g.get(key) or 0, int(t["act"]))
+def _new_player_runs(until: datetime, days: int, version: str | None = None):
+    """`(by_player, steps, turns, since)`: the new players who arrived in the
+    `days` before `until` on the current onboarding, their runs marked
+    (run_paths.mark_runs), and those runs' prompts and turns. Both of those
+    are service-role only, as the daily report's turn figures already are."""
+    by_player, since = _new_arrivals(until, days)
+    by_player = run_paths.on_this_onboarding(by_player)
+    if version:
+        by_player = {p: r for p, r in by_player.items() if r[0].get("version") == version}
+    games = [g for runs in by_player.values() for g in runs if g.get("uuid")]
+    uuids = sorted(g["uuid"] for g in games)
+    steps = _in_batches("tutorial_steps", STEP_COLUMNS, uuids, {}, key="game_uuid")
+    turns = _in_batches("turns", STEP_TURN_COLUMNS, uuids, {}, key="game_uuid")
+    run_paths.mark_runs(games, steps, turns)
+    return by_player, steps, turns, since
 
 
 def new_player_paths(until: datetime, days: int, runs: int, version: str | None = None):
     """`(paths, since)`: the run_paths graph of the new players who arrived in
     the `days` before `until`. Shared by /stats paths and the daily report.
     `version` keeps only the players whose first run was on that build
-    (2026-11-12), to see one build's onboarding on its own.
-
-    Four reads: the window's solo runs, which of their players had ANY run
-    before it (they arrived earlier), those players' cohorts, and the boss
-    turns their runs won. The last is `turns`, so this needs the service-role
-    key, as the daily report's turn figures already do. Raises SupabaseError
-    like fetch_all.
-    """
-    by_player, since = _new_arrivals(until, days)
-    if version:
-        by_player = {p: r for p, r in by_player.items() if r and r[0].get("version") == version}
-    _mark_boss_wins(by_player)
+    (2026-11-12), to see one build's onboarding on its own. Raises
+    SupabaseError like fetch_all."""
+    by_player, _, _, since = _new_player_runs(until, days, version)
     return run_paths.build(by_player, until, runs), since
 
 
@@ -282,21 +272,14 @@ def _new_arrivals(until: datetime, days: int):
 
 
 STEP_COLUMNS = ["game_uuid", "tutorial", "step", "step_index", "turn_index", "closed"]
-STEP_TURN_COLUMNS = ["game_uuid", "turn_index", "act", "boss_id", "boss_result"]
+STEP_TURN_COLUMNS = ["game_uuid", "turn_index", "boss_id", "boss_result"]
 
 
 def new_player_tutorial_steps(until: datetime, days: int):
     """`(funnel, since)`: the tutorial_steps funnel of the new players who
-    arrived in the `days` before `until` and whose first run was a tutorial.
-    The arrivals' reads, then those runs' `tutorial_steps`, and the `turns` of
-    those runs and of the players' later tutorials (was a replay won?), both
-    service-role only. Raises SupabaseError like fetch_all."""
-    by_player, since = _new_arrivals(until, days)
-    firsts = tutorial_steps.first_tutorials(by_player, until)
-    games = sorted(g["uuid"] for g in firsts.values())
-    replays = tutorial_steps.later_tutorials(by_player, firsts)
-    steps = _in_batches("tutorial_steps", STEP_COLUMNS, games, {}, key="game_uuid")
-    turns = _in_batches("turns", STEP_TURN_COLUMNS, sorted(set(games + replays)), {}, key="game_uuid")
+    arrived in the `days` before `until` and whose first run was the tutorial.
+    Raises SupabaseError like fetch_all."""
+    by_player, steps, turns, since = _new_player_runs(until, days)
     return tutorial_steps.build(by_player, steps, turns, until), since
 
 
@@ -685,11 +668,11 @@ def add_stats_commands(cls):
                          "survey_histograms.png", colour=0x9B59B6)
 
     # --- Paths ---
-    # 2026-10-08, Caleb. New players' paths: how far the tutorial got, then
-    # whether each run beat their best on that hero and ritual, until they
-    # stop. New players only: a veteran's path starts partway through. See
+    # 2026-10-08, Caleb. New players' paths: how far the tutorial's run got,
+    # then whether each run after it won more fights than any before, until
+    # they stop. New players only: a veteran's path starts partway through. See
     # azoth_logic/run_paths.py and docs/ANALYTICS.md § New player paths.
-    @stats_cmd.subcommand(name="paths", description="New players' tutorial and lessons, then each run: did it beat their best?")
+    @stats_cmd.subcommand(name="paths", description="New players' first run, then each run after it: did it get further?")
     @safe_interaction(timeout=30, error_message="❌ Failed to build player paths.")
     async def stats_paths(
         self,
@@ -699,11 +682,11 @@ def add_stats_commands(cls):
             required=False, default=14, min_value=1, max_value=90,
         ),
         runs: int = SlashOption(
-            description="Regular runs shown after the tutorial and lessons (default 4)",
+            description="Runs shown after the first (default 4)",
             required=False, default=4, min_value=1, max_value=12,
         ),
         version: str = SlashOption(
-            description="Only players whose first run was on this build, e.g. 0.15.0",
+            description="Only players whose first run was on this build (0.17.0 or later)",
             required=False, default=None,
         ),
     ):

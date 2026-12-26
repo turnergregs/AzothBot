@@ -1143,10 +1143,10 @@ def item_card(name: str, kind: str, groups: list, by: str = "version",
 DAILY_MOST, DAILY_LEAST = 3, 2
 
 
-def _daily_boss_section(card: sc.Card, title: str, record: dict, against_average: bool) -> None:
+def _daily_boss_section(card: sc.Card, title: str, record: dict) -> None:
     """One boss per row from `record` ({name: [wins, finished fights]}), most
-    fought first. `against_average` draws the section's average across each
-    bar and each boss's difference from it."""
+    fought first, the section's average drawn across each bar and each boss's
+    difference from it."""
     if not record:
         return
     wins = sum(w for w, _ in record.values())
@@ -1157,19 +1157,38 @@ def _daily_boss_section(card: sc.Card, title: str, record: dict, against_average
         w, f = record[name]
         card.add(sc.BarRow(name, w / f, value_text=f"{round(100 * w / f)}%",
                            count_text=f"{w}/{f}",
-                           delta=sc.signed((w / f - average) * 100) if against_average else "",
+                           delta=sc.signed((w / f - average) * 100),
                            faded=f < MIN_BOSS_FIGHTS,
-                           reference=average if against_average else None, fill=sc.NEUTRAL))
+                           reference=average, fill=sc.NEUTRAL))
+    card.add(sc.Spacer(4))
+
+
+# A fight's kinds as the daily card names them, in order.
+DAILY_KINDS = (("combat", "Normal"), ("elite", "Elite"), ("final", "Final"))
+# The fight rating's grades, worst first (game assets/boss_rush.json). One not
+# listed here is drawn after them rather than dropped.
+GRADES = ["D", "C", "B", "A", "A+", "S", "S+"]
+
+
+def _daily_fights_reached(card: sc.Card, reached: dict) -> None:
+    """Every solo run by where it ended: the furthest fight it reached, or Won
+    for a run that beat the final one. `reached` is {fight or "won": runs}."""
+    runs = sum(reached.values())
+    if not runs:
+        return
+    won = reached.get("won", 0)
+    beat_final = won + sum(n for f, n in reached.items() if f != "won" and f > rp.FINAL_FIGHT)
+    last = max([rp.FINAL_FIGHT] + [f for f in reached if f != "won"])
+    # A fight past the final is act 5's.
+    names = [str(f) if f <= rp.FINAL_FIGHT else "Act 5" for f in range(1, last + 1)] + ["Won"]
+    card.add(sc.SectionHeader("How far solo runs got", f"fight each ended at · {beat_final} of {runs} won"))
+    card.add(sc.Histogram([reached.get(f, 0) for f in range(1, last + 1)] + [won], labels=names,
+                          show="count", label_all=True))
     card.add(sc.Spacer(4))
 
 
 # The header names the builds counted, most runs first, at most this many.
 DAILY_VERSIONS = 3
-# Each lesson format's row label, in the order the course plays them.
-LESSON_LABELS = {"lesson_2": "Lesson 2", "lesson_3": "Lesson 3", "lesson_4": "Lesson 4",
-                 "lesson_5": "Lesson 5", "practice": "Practice"}
-
-
 def daily_versions(versions: dict) -> str:
     """`{version: runs}` as the header's builds: `0.12.3, 0.12.2 +2 more`."""
     ranked = sorted(versions, key=lambda v: (-versions[v], v))
@@ -1198,64 +1217,51 @@ def daily_card(stats: dict, day: str) -> sc.Card:
     # balance data yet, but whether anyone played them is itself the answer.
     # Co-op counts SESSIONS, not the one row per participant.
     more = [("Co-op runs", str(stats.get("coop_sessions") or 0)),
+            ("PvP matches", str(stats.get("pvp_matches") or 0)),
             ("Legacy runs", str(stats.get("legacy_runs") or 0))]
-    if stats.get("tutorial_games"):
-        more.append(("Tutorial", str(stats["tutorial_games"])))
-    if stats.get("lesson_games"):
-        more.append(("Lessons", str(stats["lesson_games"])))
+    tutorials = int(stats.get("tutorial_games") or 0)
+    if tutorials:
+        more.append(("Tutorial", str(tutorials)))
     card.add(*sc.tile_rows(more))
     card.add(sc.Spacer(4))
 
-    acts = {int(a): int(n) for a, n in (stats.get("act_distribution") or {}).items() if n}
-    # Tutorial runs as their own row (2026-11-03), under the solo runs.
-    tutorial_acts = {int(a): int(n) for a, n in (stats.get("tutorial_acts") or {}).items() if n}
-    if acts or tutorial_acts:
-        right = sc.WIDTH - sc.PAD
-        card.add(sc.SectionHeader("How far runs got"))
-        card.add(sc.ColumnHeads([("Furthest act", sc.PAD + sc.LABEL_W, "lm"),
-                                 (BEAT_WIN_ACT, right - sc.ActStripRow.COUNT_W, "rm"),
-                                 ("Runs", right, "rm")]))
-        # A win can end in act 4 (no boss key), so the act a run reached does
-        # not say it; the day's stats count them (`beat_win_act`). A tutorial
-        # ends at act 1 and never does.
-        for label, group, won in (("Solo runs", acts, int(stats.get("beat_win_act") or 0)),
-                                  ("Tutorial", tutorial_acts, 0)):
-            if group:
-                card.add(sc.ActStripRow(label, group, won))
-        card.add(sc.act_legend({*acts, *tutorial_acts}))
+    _daily_fights_reached(card, stats.get("fights_reached") or {})
+
+    # The tutorial's runs apart from the rest: they play with most of the game
+    # held back. Every one of them, the ones that went on as a real run too.
+    if tutorials and stats.get("tutorial_won") is not None:
+        card.add(sc.SectionHeader("Tutorial runs"))
+        for label, n in (("Got to fight 1", stats["tutorial_at_fight"]), ("Won fight 1", stats["tutorial_won"])):
+            card.add(sc.BarRow(label, n / tutorials, value_text=f"{round(100 * n / tutorials)}%",
+                               count_text=f"{n}/{tutorials}", fill=sc.NEUTRAL, label_w=130))
         card.add(sc.Spacer(4))
 
     tg = stats.get("turn_grain") or {}
     if tg.get("error"):
-        card.add(sc.Note(f"Boss fights and level-ups unavailable: {tg['error']}"[:90]))
+        card.add(sc.Note(f"Fights and level-ups unavailable: {tg['error']}"[:90]))
         card.add(sc.Spacer(4))
 
-    _daily_boss_section(card, "Boss fights", tg.get("boss_record") or {}, against_average=True)
-
-    # The tutorial runs' boss fights (2026-11-03): their own section, with no
-    # average line, since a scripted fight says nothing about the regular ones.
-    # Its read fails for the same reason as the regular one, so only a failure
-    # of its own gets a note.
-    tutorial_tg = stats.get("tutorial_grain") or {}
-    if tutorial_tg.get("error") and not tg.get("error"):
-        card.add(sc.Note(f"Tutorial boss fights unavailable: {tutorial_tg['error']}"[:90]))
+    kinds = tg.get("fight_kinds") or {}
+    if kinds:
+        card.add(sc.SectionHeader("Fights won"))
+        names = dict(DAILY_KINDS)
+        for kind in [k for k, _ in DAILY_KINDS if k in kinds] + sorted(set(kinds) - set(names)):
+            w, f = kinds[kind]
+            card.add(sc.BarRow(names.get(kind, kind), w / f, value_text=f"{round(100 * w / f)}%",
+                               count_text=f"{w}/{f}", faded=f < MIN_BOSS_FIGHTS, fill=sc.NEUTRAL))
         card.add(sc.Spacer(4))
-    _daily_boss_section(card, "Tutorial boss fights", tutorial_tg.get("boss_record") or {},
-                        against_average=False)
 
-    # Lesson and practice runs (2026-11-12): their own population, as the
-    # tutorial is, never in a regular run's numbers. How many of each were
-    # played, and the share that completed it.
-    lessons = stats.get("lessons") or {}
-    if lessons:
-        card.add(sc.SectionHeader("Lessons", "completed"))
-        order = list(LESSON_LABELS)
-        for fmt in sorted(lessons, key=lambda f: (order.index(f) if f in order else len(order), f)):
-            r = lessons[fmt]
-            card.add(sc.BarRow(LESSON_LABELS.get(fmt, fmt), r["completed"] / r["runs"],
-                               value_text=f"{round(100 * r['completed'] / r['runs'])}%",
-                               count_text=f"{r['completed']}/{r['runs']}", fill=sc.NEUTRAL))
+    grades = tg.get("grades") or {}
+    if grades:
+        names = GRADES + sorted(set(grades) - set(GRADES))
+        card.add(sc.SectionHeader("Fight grades", f"{sum(grades.values())} graded"))
+        card.add(sc.Histogram([grades.get(g, 0) for g in names], labels=names, show="count",
+                              label_all=True))
         card.add(sc.Spacer(4))
+
+    # Normal fights only: an elite is the same boss made harder, so pooling
+    # them reads as a harder boss.
+    _daily_boss_section(card, "Normal fights by boss", tg.get("boss_record") or {})
 
     rewards = tg.get("top_rewards") or []
     if rewards:
@@ -1286,7 +1292,7 @@ def daily_card(stats: dict, day: str) -> sc.Card:
         for i in most + least:
             card.add(sc.BarRow(i["item_name"], rate(i), value_text=f"{round(100 * rate(i))}%",
                                count_text=f"{i['picked']}/{i['offered']}", fill=sc.NEUTRAL,
-                               label_w=130, tag="" if i["item_type"] == "card" else i["item_type"]))
+                               label_w=150, tag="" if i["item_type"] == "card" else i["item_type"]))
     return card
 
 
@@ -1988,28 +1994,24 @@ def player_survey_blocks(raw: list) -> list:
 # Blue, amber and red-orange pass the dataviz validator's checks together on
 # the card's surface, every pair (2026-11-03).
 
-# The onboarding rows (2026-11-12) are purples, how far it got by how light:
-# finished, lost to the tutorial's boss, left. Their bars are named too.
+# The first row's bars are purples, by how far the tutorial's run got, each
+# named over its bar.
 PATH_COLOURS = {
-    "beat": "#9085e9",         # beat the tutorial's boss
-    "done": "#9085e9",         # completed the lesson and moved on
-    "played_on_into": "#c94f9a",  # completed it and kept playing: named by its act
-    "lost": "#c4b9f4",         # lost to the tutorial's boss
-    "left": "#584d9a",         # left the tutorial or lesson before its boss
+    "won": "#9085e9",
+    "at_fight": "#c4b9f4",
+    "training": "#584d9a",
     "no_tutorial": sc.FADED,
-    "improved": sc.ABOVE,      # beat their best on that hero and ritual
-    "same": "#a8891f",         # ended in the same act as that best
-    "short": "#c43a18",        # ended earlier
+    "improved": sc.ABOVE,      # won more fights than any run before it
+    "same": "#a8891f",         # won as many
+    "short": "#c43a18",        # won fewer
     "stopped": sc.NEUTRAL,
     "played_on": sc.FADED,
 }
-PATH_LEGEND = (("improved", "Beat their best on that hero"), ("same", "Same act"),
-               ("short", "Fell short"), ("stopped", "Stopped"))
-ONBOARDING_LEGEND = (("done", "Finished"), ("lost", "Lost to the boss"),
-                     ("played_on_into", "Kept playing (act it ended in)"), ("left", "Left early"))
-# The tutorial row's names that need two lines to stay over a narrow bar.
-_PATH_NAMES = {"No tutorial": "No\ntutorial", "Beat the boss": "Beat the\nboss",
-               "Lost to the boss": "Lost to\nthe boss", "Left early": "Left\nearly"}
+PATH_LEGEND = (("improved", "Won more fights than before"), ("same", "As many"),
+               ("short", "Fewer"), ("stopped", "Stopped"))
+# The first row's names, on two lines to stay over a narrow bar.
+_PATH_NAMES = {"No tutorial": "No\ntutorial", "Won fight 1": "Won\nfight 1",
+               "Left at fight 1": "Left at\nfight 1", "Left in training": "Left in\ntraining"}
 
 
 def _day(when) -> str:
@@ -2032,9 +2034,9 @@ def _day(when) -> str:
 # the legend, which they are never drawn next to).
 
 STEP_ENDS = (("stopped", sc.NEUTRAL, "Never came back"),
-             ("replayed", "#c8742a", "Replayed, didn't beat the boss"),
-             ("replayed_won", "#c94f9a", "Replayed, beat the boss"),
-             ("played_again", "#3fa45b", "Came back, other runs"),
+             ("replayed", "#c8742a", "Replayed, didn't win fight 1"),
+             ("replayed_won", "#c94f9a", "Replayed, won fight 1"),
+             ("played_again", "#3fa45b", "Played another run"),
              ("recent", sc.FADED, "Under 3 days ago"))
 
 
@@ -2055,8 +2057,8 @@ def _legend_lines(items: list) -> list:
     return [sc.Legend(r, indent=0) for r in rows]
 
 
-def _step_group_label(group: str) -> str:
-    return "Act 1 boss" if group == "boss" else group.capitalize()
+_STEP_GROUPS = {ts.TRAINING_1: "Training I", ts.TRAINING_2: "Training II", ts.FIGHT: "First fight",
+                ts.SHOP: "First shop"}
 
 
 def tutorial_steps_card(funnel, since, until) -> sc.Card:
@@ -2066,9 +2068,9 @@ def tutorial_steps_card(funnel, since, until) -> sc.Card:
     card = sc.Card("Tutorial steps",
                    f"{n} new player{'' if n == 1 else 's'} whose first run was the tutorial, "
                    f"{_day(since)} – {_day(until - timedelta(seconds=1))}\n"
-                   f"Their first tutorial, one line per prompt ({ts.STEPS_FROM}+).")
+                   f"Their first run, one line per prompt (builds {rp.ONBOARDING_FROM}+).")
     present = {e for s in funnel.steps for e, c in s.left.items() if c}
-    present |= {e for ends in funnel.boss.values() for e, c in ends.items() if c}
+    present |= {e for ends in funnel.over.values() for e, c in ends.items() if c}
     legend = [("Went on", sc.ACCENT)] + [(text, colour) for e, colour, text in STEP_ENDS if e in present]
     card.add(*_legend_lines(legend), sc.Spacer(2))
     right = sc.WIDTH - sc.PAD
@@ -2078,15 +2080,15 @@ def tutorial_steps_card(funnel, since, until) -> sc.Card:
     for step in funnel.steps:
         if step.group != group:
             group = step.group
-            card.add(sc.SectionHeader(_step_group_label(group), height=24))
+            card.add(sc.SectionHeader(_STEP_GROUPS.get(group, group), height=24))
         card.add(sc.FunnelRow(step.key.replace("_", " ").capitalize(), step.reached, n,
                               [(step.left[e], colour) for e, colour, _ in STEP_ENDS]))
 
-    outcomes = [(ts.WON, "Beat the boss"), (ts.LOST, "Lost to the boss")]
-    if any(k in funnel.boss for k, _ in outcomes):
+    outcomes = [(ts.FINISHED, "Played on from there"), (ts.LOST, "Lost fight 1")]
+    if any(k in funnel.over for k, _ in outcomes):
         card.add(sc.SectionHeader("Tutorial over", height=24))
         for key, label in outcomes:
-            ends = funnel.boss.get(key)
+            ends = funnel.over.get(key)
             if ends:
                 card.add(sc.FunnelRow(label, sum(ends.values()), n,
                                       [(ends[e], colour) for e, colour, _ in STEP_ENDS],
@@ -2103,31 +2105,22 @@ def paths_card(paths, since, until, runs_shown: int, version: str | None = None)
     for row in paths.rows:
         out = []
         for n in row:
-            # The tutorial row's names go above it; under a lesson's bar the
-            # colour says done or left, and the legend says which.
-            name = _PATH_NAMES.get(n.label, n.label) \
-                if n.row == 0 or n.kind in ("played_on", "played_on_into") else ""
+            name = _PATH_NAMES.get(n.label, n.label)
             flow_nodes[id(n)] = sc.FlowNode(n.players, PATH_COLOURS[n.kind], name)
             out.append(flow_nodes[id(n)])
         rows.append(out)
     links = {(flow_nodes[id(a)], flow_nodes[id(b)]): count for (a, b), count in paths.links.items()}
-    names = (["TUTORIAL"] + [f"LESSON {n}" for n in rp.LESSONS]
-             + [f"RUN {i}" for i in range(1, runs_shown + 1)] + ["LATER"])
+    names = ["FIRST RUN"] + [f"RUN {i}" for i in range(2, runs_shown + 2)] + ["LATER"]
 
     kinds = {n.kind for row in paths.rows for n in row}
-    onboarding = [(text, PATH_COLOURS[kind]) for kind, text in ONBOARDING_LEGEND
-                  if kind in kinds or (kind == "done" and "beat" in kinds)]
     legend = [(text, PATH_COLOURS[kind]) for kind, text in PATH_LEGEND if kind in kinds]
     build = f" on {version}" if version else ""
     card = sc.Card("New player paths",
                    f"{paths.players} new player{'' if paths.players == 1 else 's'} who started{build} "
                    f"{_day(since)} – {_day(until - timedelta(seconds=1))}\n"
-                   f"Tutorial, lessons, then {runs_shown} regular runs. Bar width is players.")
-    for items in (onboarding, legend):
-        if items:
-            card.add(sc.Legend(items, indent=0))
-    if onboarding or legend:
-        card.add(sc.Spacer(6))
+                   f"Their first {runs_shown + 1} runs, builds {rp.ONBOARDING_FROM}+. Bar width is players.")
+    if legend:
+        card.add(sc.Legend(legend, indent=0), sc.Spacer(6))
     return card.add(sc.Flow(rows, links, names))
 
 

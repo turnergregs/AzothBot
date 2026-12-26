@@ -103,11 +103,11 @@ All docs live in `docs/`. Read before changing a system.
   ImageDraw cannot blend or anti-alias. See `docs/ANALYTICS.md` § New player
   paths.
 - **The daily report counts everyone but us** (2026-11-12): developers'
-  rows are left out, lesson and practice runs are their own population, every
+  rows are left out, the tutorial's runs are their own population, every
   read pages, and the day is a Central Time day with daylight saving. See
   `docs/ANALYTICS.md` § What it counts.
 - **The daily report is four images** (2026-11-03): the day, the paths (the
-  tutorial and a row per lesson since 2026-11-12, then 4 runs), the tutorial steps funnel (`azoth_logic/tutorial_steps.py`, from
+  first run, then 4 more), the tutorial steps funnel (`azoth_logic/tutorial_steps.py`, from
   `tutorial_steps`) and the day's survey answers (by `created_at`). Each extra's
   read fails on its own. `/daily_reports` still posts survey answers on its own
   schedule until switched off in Discord; don't delete it, `/live_reports`
@@ -146,12 +146,17 @@ All docs live in `docs/`. Read before changing a system.
   quantities. A rite pick **rate** IS comparable to a card's (the offer
   denominator divides the injection budget out); a raw pick **count** is not,
   which is what `most_drafted` excludes them from.
+- **A tutorial run is told by its prompts, never by `games.format`**
+  (2026-12-26). The game relabels a new player's first run `boss_rush` as its
+  first fight is won, so by format only the tutorials that failed read as
+  tutorials. Use `run_paths.tutorial_games` / `is_tutorial`. A boss rush is
+  measured in fights, not acts (three fights an act). See `docs/ANALYTICS.md`
+  § Which runs are the tutorial's.
 - **The daily report counts three populations, not one.** `_partition_games`
   drops opening-turn restarts (`result = 'restart'` **and `turns_played <= 1`** —
   `turn_count` increments at the *start* of a turn, so 1 means "abandoned during
   turn 1" and 2 already means one completed turn), splits tutorial runs onto
-  their own rows (a tile, an act bar, and their own boss fights section since
-  2026-11-03, never pooled with the regular bosses), and every other figure
+  their own rows (a tile, and how many got to and won fight 1), and every other figure
   derives from what is left. Developer
   iteration on the tutorial does **not** trip `TestingConfig.is_testing()`, which
   only fires on content overrides — that is why it has to be filtered here at
@@ -199,7 +204,7 @@ always-on. See `docs/DEPLOYMENT.md`.
 
 ## Testing
 
-**pytest, 1340 tests, all offline** (`docs/TESTING.md`):
+**pytest, 1337 tests, all offline** (`docs/TESTING.md`):
 
 ```bash
 .venv/bin/python -m pytest

@@ -584,120 +584,94 @@ overlapping, for the pairs; loss blame drawn beside difficulty in one chart;
 bars for the single questions; `understood` as one average per run (Yes +5,
 Mostly 0, No −5) against a zero baseline. Curves replaced all of them.
 
-### Tutorial steps (2026-11-03)
+### Which runs are the tutorial's (2026-12-26)
+
+**Never by `games.format` alone.** Since game 0.17.0 (2026-12-17; its
+`docs/ONBOARDING_RUSH_PLAN.md` § One new thing a run) a new player's first run
+is the only tutorial, and it goes on as a real run: the game relabels it from
+`tutorial` to `boss_rush` as its first fight is won (`main.gd`
+`_leave_tutorial_for_course`), and the row is upserted with the new label. So by
+format a tutorial that went well is a regular run, and only the ones that were
+left still read `tutorial`. On the 2026-12-25 report that put 7 of 19 new
+players under "No tutorial", all of whom had played it, and left 8 out of the
+steps card, all of whom had won their first fight.
+
+The prompts say it instead: `tutorial_steps.tutorial` is the tutorial's own name
+(`link_basics`) on its steps and the run's format on every other row
+(`run_paths.is_aside`, `tutorial_games`). `format = 'tutorial'` still counts, for
+a run whose prompts never arrived. The paths, the steps card and the daily
+report all use this. The runs after the first are normal runs; `lesson_N` and
+`practice` ended with 0.16.1.
+
+### Tutorial steps (2026-11-03, rebuilt 2026-12-26)
 
 Turner's question: where in the tutorial do new players leave, and do they
-come back? The daily report's third image, built from `tutorial_steps` (the
-game repo's `docs/DB_SCHEMA.md` § tutorial_steps: one row per prompt a
-tutorial run showed, from 0.12.0). Graph `azoth_logic/tutorial_steps.py`
-(pure), read `stats.new_player_tutorial_steps` (sharing `_new_arrivals` with
-paths), card `stats_cards.tutorial_steps_card`, drawn with
-`stats_charts.FunnelRow`.
+come back? The daily report's third image, built from `tutorial_steps`. Graph
+`azoth_logic/tutorial_steps.py` (pure), read `stats.new_player_tutorial_steps`,
+card `stats_cards.tutorial_steps_card`, drawn with `stats_charts.FunnelRow`.
 
-- **Who:** the players the paths card counts whose first run was a tutorial on
-  0.12.0 or later (`STEPS_FROM`). A resultless one under 2 hours old is left
-  out, as in paths, and so is a run with no step rows at all (it sent no
-  prompt: a crash, or a quit flush that ran out of time), rather than counted
-  as a quit at the first prompt.
-- **One line per prompt**, in the order shown (mean `step_index`, since steps
-  are added and renamed), under the turn most of its rows were shown in. The
-  opening prompts show at turn 0, before turn 1 starts, and are filed under
-  Turn 1; prompts shown on an act 1 boss turn are under Act 1 boss. The bar is
-  the players who saw it: blue went on, and its end is split by the players
-  who left there.
-- **Where a run was left:** its prompt still on screen (`closed = false`), or,
-  left between prompts, the last one shown. A run whose act 1 boss turn was won
-  or lost ends there instead, in the last section, even with a prompt up.
-- **What they did next** splits every ending, as paths ends a path: grey never
-  came back (3 days without a run); replayed the tutorial (any later run was a
-  tutorial, added 2026-11-03 at Turner's request), pink if one of those
-  replays beat the act 1 boss and orange if none did (left again, or lost to
-  the boss; also 2026-11-03, so the `turns` read covers the players' later
-  tutorials too); green came back to other runs only; dark under 3 days ago
-  (none of those yet). The green is the one the 2026-11-02 turn-by-turn
-  drop-off render used, checked there against this blue and grey; the pink
-  passes the dataviz validator against the blue and green, every pair, and the
-  orange beside the pink in the bar's order (adjacent pairs: it is too close
-  to the green for red-green colourblind readers, which the legend's labels
-  cover). The legend wraps onto a second row when it needs to,
-  and lists only the endings drawn.
-- **Why a funnel, not a Flow:** the tutorial shows about forty prompts, and a
-  Flow row per prompt would be an image several screens tall. That drop-off
-  render (one Flow row per turn, from `turns`, 2026-11-02) was a scratch
-  script, never in the bot; this replaces it.
+- **Who:** the players the paths card counts whose first run was the tutorial.
+  One that may still be going is left out, and so is a run with no prompt rows
+  (a crash, or a quit flush that ran out of time), rather than counted as a quit
+  at the first prompt.
+- **One line per prompt**, in the order shown (mean `step_index`, since prompts
+  are added and renamed), under the part of the first run it belongs to:
+  Training I (turns 0-1), Training II (turn 2), First fight, First shop. The bar
+  is the players who saw it: blue went on, and its end is split by the players
+  who left there. A prompt shown only sometimes (`vulnerable`,
+  `boss_attack_now`) has a shorter bar with nobody leaving.
+- **The hero's lines count** where the first run teaches with them
+  (`tutorial_steps.LINES`); the shop's are filed by name, since the turn count
+  still reads the fight's. A new line the first run teaches with has to be added
+  there. The "Need help?" reminder, Tutorial So Far and lines about things met
+  later are left out.
+- **Where a run ended:** finished (saw `all_learned`, or won a second fight);
+  lost its first fight and never won it; or left at a prompt, the one still on
+  screen (`closed = false`) or the last one shown.
+- **What they did next** splits every ending: grey never came back (3 days
+  without a run); replayed the tutorial, pink if a replay won its first fight and
+  orange if none did; green played another run; dark under 3 days ago. A player
+  who finished has nothing to replay for, so any later run is green.
+- **Why a funnel, not a Flow:** a Flow row per prompt would be an image several
+  screens tall.
 
-### New player paths (2026-10-08)
+### New player paths (2026-10-08, rebuilt 2026-12-26)
 
 Caleb's design, from the game repo's player-paths prototype
-(`docs/USER_BEHAVIOR_VISUALS_PLAN.md` there) and a mock-up reviewed in chat.
-The question is what makes a new player stop. `/stats paths`, and the daily
-report's second image.
+(`docs/USER_BEHAVIOR_VISUALS_PLAN.md` there). The question is what makes a new
+player stop. `/stats paths`, and the daily report's second image.
 
-A Sankey drawn top to bottom (`stats_charts.Flow`): one row per step, each bar
+A Sankey drawn top to bottom (`stats_charts.Flow`): one row per run, each bar
 as wide as its players, bands as wide as the players who went from one bar to
 the next.
 
-- **The onboarding rows (2026-11-12, Turner: "we care about the first 5 rows
-  quite a bit").** Mock-up reviewed in chat (real players plus made-up lesson
-  players), then built.
-  - **Row 0, the tutorial**, by the furthest any of the player's tutorial runs
-    got (replays included): **Beat the boss** (an act 1 boss win), **Lost to
-    the boss** (an act 1 boss turn lost, Retry or not; `boss_lost_act`, read
-    beside the wins from `turns`), or **Left early**. `No tutorial` for a player
-    with no tutorial run. It said `Act 2` / `Died` / `Won` until then, from
-    when the tutorial ran past act 1.
-  - **Rows 1-4, lessons 2-5** (`games.format` `lesson_N`), one per lesson the
-    player played, by its furthest run: **Finished** (beat the act 1 boss and
-    moved on, `result = 'lesson_complete'`), **kept playing** (pink, named by
-    the act the run ended in, `Act 2` .. `Won`: Lesson Complete's other
-    button), or **Left early**. The grey Stopped bar in a lesson's row is the
-    players who stopped after the row above.
-  - **Skipping jumps.** A path visits only the lessons played, so Full Game
-    after the tutorial, or Skip Tutorial in Settings, goes from its last
-    onboarding row straight to Run 1. Practice runs are onboarding and on no
-    row; the tutorial, lessons and practice are never regular runs.
-  - Purples by how far it got, labels above the tutorial's bars and under the
-    kept-playing ones (the Flow stacks labels that would overlap onto a second
-    line, `Flow._place_labels`).
-- **Each row after them is one regular run** (4 shown, then Later, since
-  2026-11-12; 8 from 2026-11-03, 5 before): blue when it beat more acts than any earlier
-  run on the same hero and ritual; amber (**Same act**) when it ended in the
-  same act as that best; red-orange (**Fell short**) when it ended earlier
-  (deaths, restarts, runs left unfinished). The two were one orange "Didn't"
-  until 2026-11-03 (Turner: whether they "improved or died at the same
-  spot"); the three pass the dataviz validator's checks together, every pair.
-  A hero and ritual not played yet has beaten no acts, so a first run on one
-  that dies in act 1 is Same act. Acts beaten is `act_reached - 1`, or the highest act whose boss
-  turn the run won (`turns.boss_result = 'win'`) if that is further; a win
-  beats them all. The boss turn is needed because `act_reached` is only written
-  with the run's outcome: a run left and never resumed has it NULL, and one
-  restarted between a boss win and the next act reads the act it beat. Until
-  2026-10-23 the card read `act_reached` alone, which put every tutorial left
-  right after its act 1 boss (where the prompts end, and where many new players
-  close the game) under `Died`: 12 of the 25 there on the 2026-10-23 report. A first
-  run on a hero must beat act 1 to improve, or every first try on a new hero
-  would read as one. Onboarding runs set no best for the hero they play. Colour carries
-  the result: the run rows have counts and no labels.
-- **Rows:** the daily report shows 4 regular runs (`PATHS_RUNS`; 8 from 2026-11-03, 5 before);
-  `/stats paths` keeps its `runs:` option, default 4, and has `version:` (2026-11-12).
-- **Ends:** Stopped after 3 days without a run (the legend says only
-  "Stopped" since 2026-11-03, to fit four keys); Played on past the last row. A
+- **First run:** the tutorial's, by the furthest any of the player's tutorial
+  runs got: **Won fight 1**, **Left at fight 1** (lost to it or not), or **Left
+  in training**. `No tutorial` for a player with no tutorial run. A tutorial
+  replayed is on no later row.
+- **Run 2 on:** blue when it won more fights than any of the player's runs
+  before it, amber as many, red-orange fewer. In **fights**, on **any hero**, the
+  tutorial's run included. Until 2026-12-26 it was in acts, per hero and ritual,
+  and an act has three fights in a boss rush: one fight won read as act 1 beaten,
+  so every Run 1 on the 2026-12-25 report was blue. Fights are the run's won
+  boss turns; a won run counts all eleven (`FINAL_FIGHT`) even with one missing.
+- **Rows:** 4 after the first, then Later (`PATHS_RUNS`; `/stats paths` has
+  `runs:` and `version:`).
+- **Ends:** Stopped after 3 days without a run; Played on past the last row. A
   player who ran in the last 3 days has **no end node**: their band stops at
   their latest run until a later report shows their next run, or Stopped.
 - **A resultless last run under 2 hours old is left out** (it may still be
-  going). An older one was abandoned and counts. The prototype hid any
-  resultless last run by an active player, which hid runs 23-44 hours old.
+  going). An older one was abandoned and counts.
 - **Who:** new players (`player_cohort_view`; a player missing from it counts as
-  new, as in `survey_answer_view`) whose first run of any kind fell in the
-  window. Solo runs at the cutoff. Developers and veterans are left out: a
-  veteran's path starts partway through.
-- **The read** is a window, not the whole table: `games` by `started_at`
-  (`fetch_all`'s `("gte", ...)` filter, added for this), then which of those
-  players had any run before it, then their cohorts, player uuids in batches of
-  100, then the won boss turns of those players' runs (`turns`, game uuids in
-  batches of 100). `turns` makes it service-role only, like the daily report's
-  turn figures: an anon key gets an error, not a card. `stats.new_player_paths` is the one
-  function both callers use. The graph is `azoth_logic/run_paths.py` (pure); the
+  new) whose first run of any kind fell in the window, and was on 0.17.0 or later
+  (`run_paths.ONBOARDING_FROM`): earlier players had lesson runs, which this card
+  no longer reads. **Move that constant when the onboarding is next rebuilt.**
+  Solo runs only; developers and veterans are left out.
+- **The read** (`stats._new_player_runs`, shared with the steps card) is a
+  window: `games` by `started_at`, which of those players had any run before it,
+  their cohorts, then their runs' `tutorial_steps` and `turns`, uuids in batches
+  of 100. The last two make it service-role only. `run_paths.mark_runs` puts
+  what they say on each run; the graph is `azoth_logic/run_paths.py` (pure), the
   card `stats_cards.paths_card`.
 - **Drawing.** Bands are 80% opaque so a crossing shows, and every shape is
   drawn 4x into a mask and scaled down, since PIL's own shapes have hard edges
@@ -1205,13 +1179,11 @@ Made ready for hundreds of playtesters a day (Turner, 2026-11-12):
   1am. A host without a time zone database falls back to UTC-6 with a console
   line; `tzdata` is in requirements.txt. The **send time** is still stored as UTC,
   so the post comes an hour later in the day while daylight saving is on.
-- **Lesson and practice runs are their own population** (population 3 below).
+- **The tutorial's runs are their own population**, told by their prompts
+  ([Which runs are the tutorial's](#which-runs-are-the-tutorials-2026-12-26)).
 - **The onboarding's choices are not surveys** (`stats_cards.is_survey`): the
   game writes them to `survey_responses` with `moment = 'onboarding'` (game
   2026-11-12). `survey_tally` and `/stats surveys` leave them out.
-- **The tutorial steps card counts the tutorial's own steps only**
-  (`tutorial_steps.is_aside`): a run's rows also hold each look at Tutorial So
-  Far and a lesson's prompts, with the run's format as `tutorial`.
 
 Checked 2026-11-12 by building 2026-11-10's stats against the live database
 and counting the same rows with `psql`: 5 regular runs, 1 tutorial, 3 players,
@@ -1293,10 +1265,7 @@ being enough at two.) Enabling a channel goes through the same sweep.
 The report is one image (`stats_cards.daily_card`), titled "Daily Report", with
 the day, "Everyone but us" and the builds counted in its header (developers
 included, as "Everyone", until 2026-11-12) and no text under it
-(2026-10-02; it had a footer, and was titled "Yesterday", until then). A
-**Lessons** tile and section (2026-11-12): each lesson's and practice's runs
-and the share completed (`_lesson_stats`: its completing result, or a lesson
-played on into act 2).
+(2026-10-02).
 
 **Shop upgrade picks** (2026-11-05, Turner) follow the level-up picks: how many
 Upgrade packs were bought that day, and each shop level-up's pick rate, taken
@@ -1310,8 +1279,8 @@ shop's upgrades.
 in this order, each built by `_extra_messages`:
 
 1. **New player paths** (`/stats paths`,
-   [New player paths](#new-player-paths-2026-10-08)), the onboarding rows and 4 runs.
-2. **Tutorial steps** ([Tutorial steps](#tutorial-steps-2026-11-03)).
+   [New player paths](#new-player-paths-2026-10-08-rebuilt-2026-12-26)), the first run and 4 more.
+2. **Tutorial steps** ([Tutorial steps](#tutorial-steps-2026-11-03-rebuilt-2026-12-26)).
 3. **Survey answers** (`stats_cards.survey_answers_card`, as `/daily_reports`
    draws it): every `survey_responses` row whose `created_at` falls in the
    reported day. The database's clock, not `shown_at`: a survey a player's
@@ -1324,29 +1293,37 @@ in this order, each built by `_extra_messages`:
 The paths and the tutorial steps cover the new players who arrived in the 14
 days up to the end of the reported day, so a backfilled report shows them as
 they stood that day. Each extra is posted on a quiet day too, and skipped when
-it has nobody (or no survey) to show. Each read is an extra: a failure is a
+it has nobody to show, or no survey was **answered** (2026-12-26: a day of
+skipped ones posted an image of "no answers"). Each read is an extra: a failure is a
 console line and costs that image only, never holds the day.
 `daily_update._build_update_messages` returns the
 `channel.send` keyword sets, rendered before the day is claimed so a drawing
 failure never uses the day up. A quiet day is still one line of text.
 
-Top to bottom: tiles (players, new, solo runs, time played; then co-op runs,
-legacy runs, and tutorial runs when there were any); one act bar for the day with the beat-act-4 share
-(`beat_win_act`, counted from results: an act 4 clear with no boss key ends in
-act 4; the beat-act-3 share from `act_reached >= 4` until 2026-11-12), and a **Tutorial** bar under it for the
-tutorial runs; **boss fights per boss** (`boss_record`,
-new: the text report gave only a total, and a day of Veln winning every fight
-hid in it), against the day's overall rate; **tutorial boss fights** (2026-11-03,
-Turner: the tutorial's own boss, and any regular boss a tutorial run reached,
-with no average line or difference, since they are not read against the regular
-fights); level-up reward pick rates; and the
-three most and two least picked items, cards, aspects and rites together
-(`item_rates`). It is a digest, not a verdict: one day is too little to flag, so
-nothing is flagged and most rows are dimmed by the usual minimums.
+Top to bottom (rebuilt for boss rush 2026-12-26):
+
+- **Tiles:** players, new, solo runs, time played; then co-op runs, PvP matches,
+  legacy runs, and tutorial runs when there were any. Time played includes the
+  tutorial's runs, and an unfinished run (no `elapsed_sec`) counts the sum of its
+  turns.
+- **How far solo runs got:** a column per fight, 1 to 11, then Won
+  (`_fights_reached`); an Act 5 column when a run lost there. Every solo run is in
+  it. The bar it replaced was by act, left out every unfinished run
+  (`act_reached` is NULL on them) and pooled co-op and PvP rows under "Solo runs".
+- **Tutorial runs:** the share that got to fight 1, and that won it.
+- **Fights won** by kind (`turns.rush_kind`: normal, elite, final), then **fight
+  grades** (`turns.rating_grade`, won fights), then **normal fights by boss**
+  against their average. An elite is the same boss made harder, so it is not in a
+  boss's row.
+- Level-up picks, shop upgrade picks, and the three most and two least picked
+  items, cards, aspects and rites together (`item_rates`).
+
+It is a digest, not a verdict: one day is too little to flag, so nothing is
+flagged and most rows are dimmed by the usual minimums.
 `/stats bosses` and `/stats draft` give the verdicts. **Co-op and legacy runs**
 (added the same day at Turner's request) are always shown, 0 included: not
 balance data yet, but whether anyone played them is the answer.
-`daily_update._count_runs` counts co-op by SESSION (distinct `shared_run_id`,
+`daily_update._count_runs` counts co-op and PvP by SESSION (distinct `shared_run_id`,
 since every participant writes a row) and legacy on the `format` axis, a
 legacy co-op session once. "Solo runs" is solo only, so co-op is never
 counted twice. The links-per-turn chart
@@ -1456,30 +1433,19 @@ it had excluded; that line went with the rest of the methodology asides on
 NULL `turns_played` is *kept*: unknown is not "turn 1". No restart row has ever
 had one, but assuming short is the wrong direction if that changes.
 
-**2. Tutorial runs are split out, not dropped.** Any run with `format =
-'tutorial'`, or whose `starter_deck` has `usage_type = 'tutorial'` (deck 31).
-`format` is the real signal (pinned at run start; see
-[DB_SCHEMA.md § Format](DB_SCHEMA.md#format)). Until 2026-10-14 only the deck was
-checked, and tutorial runs have recorded the Starting Deck or no deck since
-2026-09-24, so every one of them, and the tutorial's own boss, was counted as a
-regular run. The deck check stays for days before 2026-09-11, when every row
-reads `standard`. They get their own rows (the Tutorial tile, the Tutorial act
-bar, and since 2026-11-03 a Tutorial boss fights section read by a second
-`_fetch_turn_grain_stats` call over the tutorial's solo uuids, `tutorial_grain`)
-and are excluded from every regular average, highlight, draft and turn-grain
-figure. A scripted
-tutorial run's duration, act and combo are not comparable to a drafted one, and
-that is true from *both* ends — developer iteration on the tutorial does **not**
-trip `TestingConfig.is_testing()` (which only fires on content overrides), so it
-uploads exactly like a real player's first walkthrough and neither is a run.
+**2. Tutorial runs are split out, not dropped.** A run that showed the
+tutorial's prompts
+([Which runs are the tutorial's](#which-runs-are-the-tutorials-2026-12-26)),
+`format = 'tutorial'`, or, for days before 2026-09-11, a `starter_deck` whose
+`usage_type` is `'tutorial'`. The whole run is the tutorial's, the fights after it
+is relabelled too: it plays with most of the game held back. It gets the Tutorial
+tile and section and is in no regular average, draft or fight figure. The two
+earlier signals each failed the same way, by letting the tutorial into the
+regular numbers when the game changed: the deck on 2026-09-24, the format on
+2026-12-17. If the prompts cannot be read, `format` alone decides, with a console
+line. An old day's lesson and practice runs (`is_lesson`) are counted here.
 
-**3. Lesson and practice runs are split out too** (2026-11-12): `format`
-`lesson_2` .. `lesson_5` or `practice` (`is_lesson`). They play with content
-held back and a hand-picked shop, so like the tutorial they get their own rows
-(the Lessons tile and section) and are in no regular number. Until 2026-11-12
-they were counted as regular runs.
-
-**4. Everything else is `regular`,** and within it counts stay inclusive as
+**3. Everything else is `regular`,** and within it counts stay inclusive as
 before — a restart that got past the opening turn is still someone playing.
 
 Three failure directions are deliberate:
@@ -1488,9 +1454,9 @@ Three failure directions are deliberate:
   deck**, so only `format` splits runs out. Over-reporting real activity beats hiding it —
   the same reasoning as the live-content filter in `content_index`.
 - **A NULL `starter_deck` stays in `regular`** (186 historical rows have one).
-- **A day of nothing but tutorial or lesson play is not a quiet day.**
+- **A day of nothing but tutorial play is not a quiet day.**
   `total_games` can be 0 while the report still has something to say, so the
-  "no runs were played" early return checks the tutorial and lesson counts too.
+  "no runs were played" early return checks the tutorial count too.
 
 Only the **unique-player** count spans `regular` + `tutorial`: someone who
 played only the tutorial yesterday still played.

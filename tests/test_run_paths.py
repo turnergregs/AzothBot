@@ -1,6 +1,6 @@
 """New player paths (/stats paths, and the daily report's second image).
 
-The rules behind each node: what the tutorial row says, when a run counts as
+The rules behind each node: what the first row says, when a run counts as
 Improved, when a path ends, and who counts as a new arrival. Appearance is
 judged by eye in Discord; the card is only checked to render.
 """
@@ -19,88 +19,79 @@ from azoth_logic import stats_charts as sc
 NOW = datetime(2026, 10, 8, 20, 0, tzinfo=timezone.utc)
 
 
-def run(hours_ago, *, fmt="standard", hero=1, ritual=0, act=1, result="death", version="0.10.3"):
+def run(hours_ago, *, fmt="boss_rush", hero=1, won=0, at_fight=None, result="death", version="0.17.0"):
     return {"player_uuid": "p", "started_at": (NOW - timedelta(hours=hours_ago)).isoformat(),
-            "starting_hero": hero, "ritual": ritual, "format": fmt, "act_reached": act,
+            "starting_hero": hero, "ritual": 0, "format": fmt, "fights_won": won,
+            "at_fight": won > 0 if at_fight is None else at_fight,
             "result": result, "version": version}
 
 
+def tutorial(hours_ago, **kw):
+    return run(hours_ago, fmt="tutorial", **kw)
+
+
 def kinds(runs):
-    return [k for _, k, _ in rp.steps(runs, NOW)]
+    return [k for _, k in rp.steps(runs, NOW)]
 
 
 # --- What each step says ----------------------------------------------------
 
-def test_acts_beaten_is_the_act_before_the_one_a_run_ended_in():
-    assert rp.acts_beaten({"act_reached": 3, "result": "death"}) == 2
-    assert rp.acts_beaten({"act_reached": 4, "result": "victory"}) == rp.WON
-    assert rp.acts_beaten({"act_reached": 4, "result": "no_boss_key"}) == rp.WON
+def test_a_won_run_won_every_fight_even_with_a_turn_missing():
+    assert rp.fights_won({"fights_won": 9, "result": "boss_rush_complete"}) == rp.FINAL_FIGHT
+    assert rp.fights_won({"fights_won": 3, "result": "death"}) == 3
+    assert rp.fights_won({"result": None}) == 0
 
 
-def test_a_boss_rush_won_beat_every_act():
-    """game 2026-12-04: a boss rush won ends as boss_rush_complete."""
-    assert rp.acts_beaten({"act_reached": 4, "result": "boss_rush_complete"}) == rp.WON
+def test_a_tutorial_relabelled_boss_rush_is_still_the_tutorial():
+    """REGRESSION (2026-12-26): the game turns the first run from `tutorial` to
+    `boss_rush` as its first fight is won, so every player who got through read
+    as "No tutorial": 7 of 19 on the 2026-12-25 report, all of whom played it."""
+    first = dict(run(100), uuid="g1")
+    later = dict(run(50), uuid="g2")
+    rows = [{"game_uuid": "g1", "tutorial": "link_basics", "step": "meet_hero"},
+            {"game_uuid": "g1", "tutorial": "boss_rush", "step": "shop"},
+            {"game_uuid": "g2", "tutorial": "boss_rush", "step": "elites"}]
+    turns = [{"game_uuid": "g1", "boss_id": None, "boss_result": None},      # the training drill
+             {"game_uuid": "g1", "boss_id": 7, "boss_result": "win"},
+             {"game_uuid": "g2", "boss_id": 7, "boss_result": "loss"}]
+    rp.mark_runs([first, later], rows, turns)
+    assert (rp.is_tutorial(first), rp.is_tutorial(later)) == (True, False)
+    assert (first["fights_won"], later["fights_won"]) == (1, 0)
+    assert kinds([first, later]) == [rp.WON, rp.SHORT]
 
 
-def test_a_run_closed_before_its_first_save_beat_nothing():
-    """act_reached is NULL until the first save: that run is in act 1."""
-    assert rp.acts_beaten({"act_reached": None, "result": None}) == 0
-
-
-def test_a_boss_won_counts_when_act_reached_never_caught_up():
-    """A run left right after a boss win has no act_reached; one restarted
-    before the next act still reads the act it beat. The won boss turn says."""
-    assert rp.acts_beaten({"act_reached": None, "result": None, "boss_won_act": 1}) == 1
-    assert rp.acts_beaten({"act_reached": 1, "result": "restart", "boss_won_act": 1}) == 1
-    assert rp.acts_beaten({"act_reached": 3, "result": "death", "boss_won_act": 1}) == 2
+def test_the_first_row_is_the_furthest_any_tutorial_got():
+    assert kinds([tutorial(100), tutorial(90, at_fight=True)]) == [rp.AT_FIGHT]
+    assert kinds([tutorial(100, won=4), tutorial(90)]) == [rp.WON], "a replay is on no later row"
+    assert kinds([tutorial(100)]) == [rp.TRAINING]
 
 
 def test_a_player_who_started_with_a_regular_run_has_no_tutorial():
-    assert kinds([run(100, act=2)]) == [rp.NO_TUTORIAL, rp.IMPROVED]
+    assert kinds([run(100, won=1)]) == [rp.NO_TUTORIAL, rp.IMPROVED]
 
 
-def test_a_run_improves_only_on_its_own_hero_and_ritual():
-    path = kinds([run(100, fmt="tutorial", act=3),
-                  run(99, hero=1, act=3),             # first Lumis R0 run: beat 2 > 0
-                  run(98, hero=1, act=2),             # short of Lumis's best
-                  run(97, hero=2, act=2),             # first run on hero 2: beat 1
-                  run(96, hero=1, ritual=1, act=2),   # a new ritual is a new line
-                  run(95, hero=1, act=4, result="victory")])
-    assert path == [rp.BEAT, rp.IMPROVED, rp.SHORT, rp.IMPROVED, rp.IMPROVED, rp.IMPROVED]
-
-
-def test_a_first_run_on_a_hero_must_beat_act_1_to_improve():
-    """Otherwise every first try on a new hero would read as Improved. An
-    unplayed hero's best is act 1, so dying there again is the same spot."""
-    assert kinds([run(100, fmt="tutorial"), run(99, hero=5, act=1)]) == [rp.LEFT, rp.SAME]
-
-
-def test_ending_in_the_same_act_as_the_best_is_the_same_spot():
-    """2026-11-03: "Didn't" split into died at the same spot, and fell short."""
-    path = kinds([run(100, fmt="tutorial"), run(99, act=3), run(98, act=3), run(97, act=2)])
-    assert path == [rp.LEFT, rp.IMPROVED, rp.SAME, rp.SHORT]
-
-
-def test_the_tutorial_sets_no_best_for_the_hero_it_plays():
-    """A tutorial that beat act 2, then a regular run that beat act 1: still
-    an improvement, since the tutorial is its own line."""
-    assert kinds([run(100, fmt="tutorial", act=3), run(99, act=2)])[1] == rp.IMPROVED
-
-
-def test_a_restart_that_got_no_further_is_not_an_improvement():
-    assert kinds([run(100, fmt="tutorial"), run(99, act=2), run(98, act=2, result="restart")])[-1] == rp.SAME
+def test_a_run_is_read_against_every_run_before_it():
+    """In fights, whatever the hero, the tutorial's run included: until
+    2026-12-26 winning one of act 1's three fights counted as beating it."""
+    path = kinds([tutorial(100, won=3), run(99, won=3), run(98, won=1, hero=2), run(97, won=5)])
+    assert path == [rp.WON, rp.SAME, rp.SHORT, rp.IMPROVED]
 
 
 def test_a_resultless_run_from_the_last_two_hours_is_left_out():
     """It may still be going, and would read as Lost before it ends."""
-    assert kinds([run(100, fmt="tutorial"), run(1, act=None, result=None)]) == [rp.LEFT]
+    assert kinds([tutorial(100), run(1, result=None)]) == [rp.TRAINING]
 
 
 def test_an_older_resultless_run_was_abandoned_and_counts():
     """REGRESSION (2026-10-08): the prototype hid every resultless last run by
     a player active in the last 3 days, which hid four post-tutorial runs 23
     to 44 hours old."""
-    assert kinds([run(100, fmt="tutorial"), run(24, act=None, result=None)]) == [rp.LEFT, rp.SAME]
+    assert kinds([tutorial(100), run(24, result=None)]) == [rp.TRAINING, rp.SAME]
+
+
+def test_players_from_before_this_onboarding_are_left_out():
+    players = {"old": [run(100, version="0.16.1"), run(9)], "new": [run(100)]}
+    assert set(rp.on_this_onboarding(players)) == {"new"}
 
 
 # --- Where a path ends ------------------------------------------------------
@@ -115,25 +106,25 @@ def _ends(graph):
 
 
 def test_a_player_idle_for_three_days_stopped():
-    assert _ends(_graph([[run(80, fmt="tutorial")]])) == {rp.STOPPED: 1}
+    assert _ends(_graph([[tutorial(80)]])) == {rp.STOPPED: 1}
 
 
 def test_a_player_who_ran_in_the_last_three_days_has_no_end_yet():
     """Their next run, or three idle days, shows up in a later report."""
-    graph = _graph([[run(30, fmt="tutorial")]])
+    graph = _graph([[tutorial(30)]])
     assert _ends(graph) == {} and graph.links == {}
 
 
 def test_a_path_longer_than_the_rows_shown_played_on():
-    long = [run(200, fmt="tutorial")] + [run(199 - i) for i in range(7)]
+    long = [tutorial(200)] + [run(199 - i) for i in range(7)]
     graph = _graph([long], runs_shown=3)
     assert len(graph.rows) == rp.FIRST_RUN_ROW + 4 and _ends(graph) == {rp.PLAYED_ON: 1}
 
 
 def test_every_bar_holds_what_flows_into_it():
-    graph = _graph([[run(100, fmt="tutorial"), run(99, act=2), run(98)],
-                    [run(100, fmt="tutorial", act=2), run(99, act=3)],
-                    [run(90, fmt="tutorial")]])
+    graph = _graph([[tutorial(100), run(99, won=3), run(98)],
+                    [tutorial(100, won=3), run(99, won=6)],
+                    [tutorial(90)]])
     for row in graph.rows[1:]:
         for n in row:
             assert n.players == sum(c for (a, b), c in graph.links.items() if b is n)
@@ -153,8 +144,8 @@ def test_runs_below_the_cutoff_are_left_out():
 
 
 def test_a_players_runs_are_put_in_start_order():
-    arrived = rp.new_arrivals([run(10, act=3), run(50, act=1)], set(), {})
-    assert [g["act_reached"] for g in arrived["p"]] == [1, 3]
+    arrived = rp.new_arrivals([run(10, won=6), run(50, won=1)], set(), {})
+    assert [g["fights_won"] for g in arrived["p"]] == [1, 6]
 
 
 @pytest.mark.parametrize("text", ["2026-10-08T12:00:00.12+00:00", "2026-10-08T12:00:00Z",
@@ -171,10 +162,11 @@ def test_the_fetch_reads_only_the_window(monkeypatch, fake_supabase):
     """A window on started_at, not all 7,000 solo runs; and a player with an
     earlier run arrived earlier, whatever the window shows of them."""
     since = NOW - timedelta(days=14)
+    monkeypatch.setattr(h, "SUPABASE_ROLE", "service_role")
     fs = fake_supabase({
         "games": [dict(run(24 * 20), player_uuid="old", game_type="solo"),
                   dict(run(50), player_uuid="old", game_type="solo"),
-                  dict(run(50, fmt="tutorial"), player_uuid="fresh", game_type="solo")],
+                  dict(tutorial(50), player_uuid="fresh", game_type="solo")],
         "player_cohort_view": [{"player_uuid": "old", "cohort": "new"},
                                {"player_uuid": "fresh", "cohort": "new"}],
     })
@@ -185,29 +177,26 @@ def test_the_fetch_reads_only_the_window(monkeypatch, fake_supabase):
     assert paths.players == 1
 
 
-def test_the_fetch_marks_the_boss_turns_a_run_won(monkeypatch, fake_supabase):
-    """A tutorial left after its act 1 boss has no act_reached; its won boss
-    turn is what puts it in Act 1 rather than Died."""
-    left = dict(run(50, fmt="tutorial", act=None, result=None),
-                uuid="g1", player_uuid="fresh", game_type="solo")
+def test_the_fetch_reads_the_prompts_and_turns_of_the_players_runs(monkeypatch, fake_supabase):
+    left = dict(run(50, result=None), uuid="g1", player_uuid="fresh", game_type="solo")
     fs = fake_supabase({
         "games": [left],
         "player_cohort_view": [{"player_uuid": "fresh", "cohort": "new"}],
-        "turns": [{"uuid": "t1", "game_uuid": "g1", "act": 1, "boss_result": "win"}],
+        "tutorial_steps": [{"game_uuid": "g1", "tutorial": "link_basics", "step": "boss", "step_index": 1}],
+        "turns": [{"game_uuid": "g1", "turn_index": 3, "boss_id": 7, "boss_result": "win"}],
     })
     monkeypatch.setattr(h, "supabase", fs)
     monkeypatch.setattr(h, "SUPABASE_ROLE", "service_role")
     paths, _ = stats.new_player_paths(NOW, 14, 5)
-    assert ("in", "boss_result", ["win", "loss"]) in fs.log["turns"]["filters"]
     assert ("in", "game_uuid", ["g1"]) in fs.log["turns"]["filters"]
-    assert [n.label for n in paths.rows[0]] == ["Beat the boss"]
+    assert [n.label for n in paths.rows[0]] == ["Won fight 1"]
 
 
 # --- The card ---------------------------------------------------------------
 
 def test_the_card_renders():
-    graph = _graph([[run(100, fmt="tutorial"), run(99, act=2), run(98)],
-                    [run(100, fmt="tutorial", act=2)], [run(90, act=3)]])
+    graph = _graph([[tutorial(100), run(99, won=3), run(98)],
+                    [tutorial(100, won=3)], [run(90, won=6)]])
     png = stats_cards.paths_card(graph, NOW - timedelta(days=14), NOW, 5).png()
     assert Image.open(io.BytesIO(png)).width == sc.WIDTH * sc.SCALE
 
@@ -216,16 +205,16 @@ def test_the_header_names_the_last_day_inside_the_window():
     """The daily report's window ends at the midnight its day ends at: the
     report for Oct 7 must not say Oct 8."""
     until = datetime(2026, 10, 8, tzinfo=timezone.utc)
-    card = stats_cards.paths_card(_graph([[run(100, fmt="tutorial")]]), until - timedelta(days=14), until, 5)
+    card = stats_cards.paths_card(_graph([[tutorial(100)]]), until - timedelta(days=14), until, 5)
     assert "Sep 24 – Oct 7" in card.subtitle
 
 
 def test_the_legend_lists_only_what_is_drawn():
     """House rule (Turner, 2026-09-28): a legend is not a list of what might be."""
-    card = stats_cards.paths_card(_graph([[run(100, fmt="tutorial"), run(99, act=2)]]),
+    card = stats_cards.paths_card(_graph([[tutorial(100), run(99, won=3)]]),
                                   NOW - timedelta(days=14), NOW, 5)
     labels = [label for b in card.blocks if isinstance(b, sc.Legend) for label, _ in b.items]
-    assert labels == ["Left early", "Beat their best on that hero", "Stopped"]
+    assert labels == ["Won more fights than before", "Stopped"]
 
 
 def test_an_image_block_is_drawn_through_draw_on():

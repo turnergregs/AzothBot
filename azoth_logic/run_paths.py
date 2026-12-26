@@ -1,35 +1,27 @@
 """New players' paths, run by run: the graph behind /stats paths.
 
 Caleb's design, 2026-10-08, from the game repo's player-paths prototype
-(docs/USER_BEHAVIOR_VISUALS_PLAN.md there). One row per step of a player's
-history. Since 2026-11-12 (Turner: "we care about the first 5 rows quite a
-bit") the first five are the onboarding, and the runs follow:
+(docs/USER_BEHAVIOR_VISUALS_PLAN.md there). Rebuilt 2026-12-26 for the boss
+rush onboarding (game docs/ONBOARDING_RUSH_PLAN.md § One new thing a run): the
+first run is the only tutorial and goes on as a real run once its first fight
+is won, and there are no lesson runs. Until then the card had a row per lesson,
+and read a tutorial that got through its first fight as "No tutorial".
 
-  * Row 0 is the tutorial, by the furthest any of the player's tutorial runs
-    got: BEAT the act 1 boss, LOST to it (an act 1 boss turn lost, Retry or
-    not), or LEFT before it. A player with no tutorial run starts at "No
-    tutorial".
-  * Rows 1-4 are lessons 2-5 (`games.format` `lesson_2` ..), by its furthest
-    run: DONE when it beat the act 1 boss and the player moved on to the next
-    lesson there (`result = 'lesson_complete'`); PLAYED_ON_INTO when they kept
-    playing instead (Lesson Complete's other button), named by the act the run
-    ended in ("Act 2", "Act 3", "Won"; Turner, 2026-11-12); LEFT when it never
-    beat the act 1 boss. A path visits only the lessons
-    the player played, so one that went on to regular runs without them (Full
-    Game after the tutorial, or Skip Tutorial in Settings) jumps from its last
-    onboarding row straight to Run 1. Practice runs are onboarding too, and
-    are on no row.
-  * Every row after them is one regular run: IMPROVED when it beat more acts than any
-    earlier run on the same hero and ritual, SAME when it ended in the same
-    act as that best, SHORT when it ended earlier (a death, a restart, a run
-    left unfinished). A hero and ritual not played yet has beaten no acts, so
-    a first run on one that dies in act 1 is SAME (split 2026-11-03, Turner:
-    "improved or died at the same spot"; until then SAME and SHORT were one
-    LOST).
+  * Row 0 is the tutorial's run, by the furthest any of the player's tutorial
+    runs got: WON its first fight, left AT_FIGHT 1 (lost to it or not), or left
+    in TRAINING before it. A player with no tutorial run starts at "No tutorial".
+  * Every row after it is one later run: IMPROVED when it won more fights than
+    any of the player's runs before it, the tutorial's included and whatever
+    the hero; SAME when it won as many; SHORT when it won fewer. A tutorial
+    replayed is on no later row.
   * A path ends in STOPPED once the player has gone 3 days without a run, or
     PLAYED ON past the last run shown. A player who ran in the last 3 days has
     no end node: their path stops at their latest run until their next run, or
     3 idle days, shows up in a later report.
+
+Which runs are a tutorial's cannot be read off `games.format`: the game
+relabels the run `boss_rush` as its first fight is won. mark_runs reads it off
+the prompts the run showed.
 
 Pure: game rows in, a `Paths` out. The drawing is stats_cards.paths_card.
 """
@@ -43,42 +35,70 @@ from azoth_logic.stats_format import CUTOFF_VERSION
 
 ACTIVE = timedelta(days=3)       # a player with a run this recent has not stopped
 IN_PROGRESS = timedelta(hours=2) # a resultless last run this recent may still be going
-# `boss_rush_complete`: a boss rush won (game 2026-12-04, the only mode since).
 WINS = {"victory", "no_boss_key", "boss_rush_complete"}
-# A PvP row's `result` is its match's (victory / death / draw; game
-# docs/PVP_PLAN.md § Records), never a win. The paths read solo runs only, so
-# none should reach here; acts_beaten refuses one anyway.
-PVP = "pvp"
-WON = 99                         # acts beaten by a win: more than any act
+FINAL_FIGHT = 11                 # a boss rush's last fight before act 5's (game assets/boss_rush.json)
+
+# The first build whose first run is the tutorial and then a real run. Players
+# who started on an earlier one had lessons, and are left out.
+ONBOARDING_FROM = "0.17.0"
 
 # Node kinds, in the order a row lists them.
-(BEAT, LOST, LEFT, NO_TUTORIAL, DONE, PLAYED_ON_INTO, IMPROVED, SAME, SHORT, STOPPED,
- PLAYED_ON) = (
-    "beat", "lost", "left", "no_tutorial", "done", "played_on_into", "improved", "same",
-    "short", "stopped", "played_on")
-_KIND_ORDER = {BEAT: 0, DONE: 0, LOST: 1, PLAYED_ON_INTO: 1, LEFT: 2, NO_TUTORIAL: 3,
+WON, AT_FIGHT, TRAINING, NO_TUTORIAL, IMPROVED, SAME, SHORT, STOPPED, PLAYED_ON = (
+    "won", "at_fight", "training", "no_tutorial", "improved", "same", "short", "stopped", "played_on")
+_KIND_ORDER = {WON: 0, AT_FIGHT: 1, TRAINING: 2, NO_TUTORIAL: 3,
                IMPROVED: 0, SAME: 1, SHORT: 2, STOPPED: 3, PLAYED_ON: 4}
-# The result a lesson run ends with when the player moves on to the next one.
-LESSON_COMPLETE = "lesson_complete"
-NODE_LABELS = {BEAT: "Beat the boss", LOST: "Lost to the boss", LEFT: "Left early",
-               NO_TUTORIAL: "No tutorial", DONE: "Done", PLAYED_ON: "Played on"}
+NODE_LABELS = {WON: "Won fight 1", AT_FIGHT: "Left at fight 1", TRAINING: "Left in training",
+               NO_TUTORIAL: "No tutorial", PLAYED_ON: "Played on"}
 
 TUTORIAL_FORMAT = "tutorial"
-PRACTICE_FORMAT = "practice"
-# The lessons after the tutorial (lesson 1), one row each after it.
-LESSONS = (2, 3, 4, 5)
 TUTORIAL_ROW = 0
-FIRST_RUN_ROW = 1 + len(LESSONS)
+FIRST_RUN_ROW = 1
+# The tutorial's prompt that opens its first fight: a player can leave there
+# before the fight's turn is ever sent.
+FIGHT_STEP = "boss"
+
+# `tutorial_steps.tutorial` is a tutorial's own name (`link_basics`) on its
+# steps, and the run's format on everything else (a hero's line, a look at
+# Tutorial So Far). Only the first kind says the run was a tutorial.
+_RUN_FORMATS = {"tutorial", "boss_rush", "standard", "legacy", "practice"}
 
 
-def lesson_of(game: dict) -> int:
-    """The lesson a `lesson_N` run plays, or 0."""
-    fmt = str(game.get("format") or "")
-    return int(fmt[7:]) if fmt.startswith("lesson_") and fmt[7:].isdigit() else 0
+def is_aside(row: dict) -> bool:
+    """A tutorial_steps row that is not one of the tutorial's own steps."""
+    name = str(row.get("tutorial") or "")
+    return name in _RUN_FORMATS or name.startswith("lesson_")
 
 
-def is_onboarding(game: dict) -> bool:
-    return game.get("format") in (TUTORIAL_FORMAT, PRACTICE_FORMAT) or lesson_of(game) > 0
+def tutorial_games(steps: list) -> set:
+    """The game uuids among tutorial_steps rows that showed a tutorial's steps."""
+    return {r["game_uuid"] for r in steps if r.get("game_uuid") and not is_aside(r)}
+
+
+def is_tutorial(game: dict) -> bool:
+    """Whether a run was the tutorial's: marked by mark_runs, or still labelled
+    one (its first fight never won, or no prompt row reached the database)."""
+    return bool(game.get("tutorial_run")) or game.get("format") == TUTORIAL_FORMAT
+
+
+def mark_runs(games: list, steps: list, turns: list) -> None:
+    """Set on each run, from its tutorial_steps and turns rows: `tutorial_run`,
+    `fights_won`, and `at_fight`, whether it reached a real fight. The
+    training drill has no boss, so it is neither a fight won nor one reached."""
+    by_uuid = {g["uuid"]: g for g in games if g.get("uuid")}
+    tutorials = tutorial_games(steps)
+    for uuid, g in by_uuid.items():
+        g["tutorial_run"] = uuid in tutorials
+        g["fights_won"] = 0
+        g["at_fight"] = False
+    for r in steps:
+        if r.get("game_uuid") in by_uuid and r.get("step") == FIGHT_STEP and not is_aside(r):
+            by_uuid[r["game_uuid"]]["at_fight"] = True
+    for t in turns:
+        g = by_uuid.get(t.get("game_uuid"))
+        if g is None or t.get("boss_id") is None:
+            continue
+        g["at_fight"] = True
+        g["fights_won"] += 1 if t.get("boss_result") == "win" else 0
 
 
 @dataclass(eq=False)
@@ -87,7 +107,6 @@ class Node:
     kind: str
     label: str = ""          # the tutorial row's names, and "Played on"
     players: int = 0
-    order: float = 0
 
 
 @dataclass
@@ -114,78 +133,41 @@ def parse_time(value) -> datetime:
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
-def acts_beaten(game: dict) -> int:
-    """A win beats every act; otherwise every act before the one the run ended
-    in, or every act up to the last boss it beat, whichever is further.
-
-    `act_reached` lags a boss win. It is only written when the run's outcome is
-    sent, so a run the player left and never came back to has it NULL, and a
-    run restarted between a boss win and the next act reads the act it just
-    beat. A tutorial left after its act 1 boss is the common case: the prompts
-    end there and many new players close the game. `boss_won_act` is the
-    highest act whose boss turn the run won, from `turns`
-    (`stats.new_player_paths`); without it, a NULL `act_reached` is act 1."""
-    if game.get("result") in WINS and game.get("game_type") != PVP:
-        return WON
-    return max(int(game.get("act_reached") or 1) - 1, int(game.get("boss_won_act") or 0))
+def fights_won(game: dict) -> int:
+    """The fights a run won. A won run won them all, even if a turn is missing."""
+    won = int(game.get("fights_won") or 0)
+    return max(won, FINAL_FIGHT) if game.get("result") in WINS else won
 
 
 def tutorial_kind(tutorials: list) -> str:
-    """The tutorial row's node for a player's tutorial runs: BEAT if one beat
-    the act 1 boss, LOST if one lost an act 1 boss turn (`boss_lost_act`,
-    from `turns`), LEFT otherwise."""
-    if any(acts_beaten(g) >= 1 for g in tutorials):
-        return BEAT
-    if any(int(g.get("boss_lost_act") or 0) == 1 for g in tutorials):
-        return LOST
-    return LEFT
+    """The first row's node for a player's tutorial runs, by the furthest."""
+    if any(fights_won(g) for g in tutorials):
+        return WON
+    return AT_FIGHT if any(g.get("at_fight") for g in tutorials) else TRAINING
 
 
-def lesson_node(played: list) -> tuple:
-    """`(kind, label)` for a lesson's row from its runs, by the furthest: LEFT
-    if none beat the act 1 boss, DONE if the furthest moved on to the next
-    lesson there, else PLAYED_ON_INTO labelled by the act it ended in."""
-    best = max(played, key=lambda g: (acts_beaten(g), g.get("result") == LESSON_COMPLETE))
-    beaten = acts_beaten(best)
-    if beaten < 1:
-        return LEFT, ""
-    if best.get("result") == LESSON_COMPLETE:
-        return DONE, ""
-    return PLAYED_ON_INTO, "Won" if beaten == WON else f"Act {beaten + 1}"
+def finished_runs(runs: list, until: datetime) -> list:
+    """`runs` without a last one that may still be going: no result, and
+    started within IN_PROGRESS of `until`."""
+    if runs and runs[-1].get("result") is None and until - parse_time(runs[-1]["started_at"]) < IN_PROGRESS:
+        return runs[:-1]
+    return runs
 
 
 def steps(runs: list, until: datetime) -> list:
-    """One player's steps, top row first: `(row, kind, label)`.
-
-    `runs` are the player's games in start order. A last run with no result
-    that started within IN_PROGRESS of `until` may still be going, and is left
-    out: it would read as Lost before it ends. An older resultless run was
-    abandoned and counts.
-
-    The onboarding comes first whatever order it was played in: the tutorial
-    row, then a row for each lesson the player played. Then each regular run
-    in the order played, from FIRST_RUN_ROW.
-    """
-    if runs and runs[-1].get("result") is None and until - parse_time(runs[-1]["started_at"]) < IN_PROGRESS:
-        runs = runs[:-1]
+    """One player's steps, top row first: `(row, kind)`. `runs` are the
+    player's games in start order, marked by mark_runs. An old resultless run
+    was abandoned and counts; one that may still be going does not."""
+    runs = finished_runs(runs, until)
     if not runs:
         return []
-    tutorials = [g for g in runs if g.get("format") == TUTORIAL_FORMAT]
-    out = [(TUTORIAL_ROW, tutorial_kind(tutorials) if tutorials else NO_TUTORIAL, "")]
-    for row, lesson in enumerate(LESSONS, start=1):
-        played = [g for g in runs if lesson_of(g) == lesson]
-        if played:
-            out.append((row, *lesson_node(played)))
-    best: dict = {}
-    for i, g in enumerate([g for g in runs if not is_onboarding(g)]):
-        key = (g.get("starting_hero"), g.get("ritual"))
-        b, before = acts_beaten(g), best.get(key, 0)
-        if b > before:
-            best[key] = b
-            kind = IMPROVED
-        else:
-            kind = SAME if b == before else SHORT
-        out.append((FIRST_RUN_ROW + i, kind, ""))
+    tutorials = [g for g in runs if is_tutorial(g)]
+    out = [(TUTORIAL_ROW, tutorial_kind(tutorials) if tutorials else NO_TUTORIAL)]
+    best = max((fights_won(g) for g in tutorials), default=0)
+    for i, g in enumerate(g for g in runs if not is_tutorial(g)):
+        won = fights_won(g)
+        out.append((FIRST_RUN_ROW + i, IMPROVED if won > best else SAME if won == best else SHORT))
+        best = max(best, won)
     return out
 
 
@@ -212,21 +194,21 @@ def new_arrivals(games: list, earlier: set, cohorts: dict) -> dict:
     return by_player
 
 
-def build(by_player: dict, until: datetime, runs_shown: int = 5) -> Paths:
-    """The graph: the tutorial row, a row per lesson, then `runs_shown` run
-    rows, then a row for the paths that go on past the last run shown. A step
-    can skip rows (a path with no lessons goes from the tutorial to Run 1), and
-    a path's end node sits in the row after its last step."""
+def on_this_onboarding(by_player: dict) -> dict:
+    """The players whose first run was on ONBOARDING_FROM or later."""
+    return {p: runs for p, runs in by_player.items()
+            if runs and _version_key(runs[0].get("version")) >= _version_key(ONBOARDING_FROM)}
+
+
+def build(by_player: dict, until: datetime, runs_shown: int = 4) -> Paths:
+    """The graph: the tutorial's row, then `runs_shown` run rows, then a row
+    for the paths that go on past the last run shown. A path's end node sits in
+    the row after its last step."""
     nodes: dict = {}
     links: dict = {}
 
-    def node(row, kind, label=""):
-        key = (row, kind, label)
-        if key not in nodes:
-            # A played-on lesson's acts in order, Won last.
-            order = 99 if label == "Won" else int(label[4:]) if label.startswith("Act ") else 0
-            nodes[key] = Node(row, kind, label or NODE_LABELS.get(kind, ""), order=order)
-        return nodes[key]
+    def node(row, kind):
+        return nodes.setdefault((row, kind), Node(row, kind, NODE_LABELS.get(kind, "")))
 
     last_row = FIRST_RUN_ROW + runs_shown - 1
     players = 0
@@ -237,8 +219,8 @@ def build(by_player: dict, until: datetime, runs_shown: int = 5) -> Paths:
         players += 1
         shown = [s for s in path if s[0] <= last_row]
         prev = None
-        for row, kind, label in shown:
-            n = node(row, kind, label)
+        for row, kind in shown:
+            n = node(row, kind)
             n.players += 1
             if prev is not None:
                 links[(prev, n)] = links.get((prev, n), 0) + 1
@@ -255,5 +237,5 @@ def build(by_player: dict, until: datetime, runs_shown: int = 5) -> Paths:
 
     depth = max((n.row for n in nodes.values()), default=-1) + 1
     rows = [sorted((n for n in nodes.values() if n.row == r),
-                   key=lambda n: (_KIND_ORDER[n.kind], n.order)) for r in range(depth)]
+                   key=lambda n: _KIND_ORDER[n.kind]) for r in range(depth)]
     return Paths(players, rows, links)

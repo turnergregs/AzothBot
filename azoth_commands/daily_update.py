@@ -11,6 +11,7 @@ from nextcord import Interaction, SlashOption
 from nextcord.ext import tasks
 from azoth_commands.helpers import safe_interaction, AUTHORIZED_USER_IDS
 from azoth_logic import rite_schema
+from azoth_logic import run_paths
 from azoth_logic import stats_cards
 from constants import DEV_GUILD_ID
 from supabase_client import SUPABASE_ROLE
@@ -458,87 +459,68 @@ def _fetch_tutorial_deck_ids() -> set[int]:
 
 
 def is_lesson(g: dict) -> bool:
-    """An onboarding lesson or practice run (game 2026-11-06): `format`
-    `lesson_2` .. `lesson_5` or `practice`."""
+    """A lesson or practice run (game 2026-11-06 to 0.16.1): `format`
+    `lesson_2` .. `lesson_5` or `practice`. Only a repost of an old day has any."""
     fmt = str(g.get("format") or "")
     return fmt.startswith("lesson_") or fmt == "practice"
 
 
-def _partition_games(games: list[dict], tutorial_deck_ids: set[int]) -> tuple[list, list, list, list]:
-    """Split a day's `games` rows into (regular, tutorial, lessons,
-    opening_turn_restarts).
+def _fetch_steps(game_uuids: list[str]) -> list[dict]:
+    """The day's runs' tutorial_steps rows, which say which runs were the
+    tutorial's (run_paths.tutorial_games). Unreadable, it is no rows and a
+    console line: only `format` then splits tutorials out, which over-reports
+    regular play rather than losing the report."""
+    try:
+        return _read_in("tutorial_steps", ["game_uuid", "step_index", "tutorial", "step"],
+                        "game_uuid", game_uuids)
+    except SupabaseError as e:
+        print(f"Daily update: tutorial prompts unreadable, tutorials told by format only: {e}")
+        return []
 
-    **Lesson games** (2026-11-12) -- a lesson or practice run (is_lesson). They
-    play with content held back and a hand-picked shop, so like the tutorial
-    they are their own population, on their own line, and never in a regular
-    run's numbers. Until 2026-11-12 they counted as regular runs.
 
-    Two populations are pulled out of the activity counts, both because they
-    describe something other than a person playing a run:
+def _partition_games(games: list[dict], tutorial_deck_ids: set[int],
+                     tutorial_uuids: set[str] = frozenset()) -> tuple[list, list, list]:
+    """Split a day's `games` rows into (regular, tutorial, opening_turn_restarts).
 
     **Opening-turn restarts** -- `result = 'restart'` with `turns_played <= 1`.
     `GlobalVars.turn_count` is incremented at the START of a turn
     (`main.gd::handle_turn_start`) and `SaveManager.clear_save` reports the value
-    from the save, so 1 means the run was abandoned DURING turn 1 and never
-    reached its first draft; 2 already means one completed turn. Getting that
-    boundary backwards is easy and silently drops real runs, so it is asserted in
-    the tests.
+    from the save, so 1 means the run was abandoned DURING turn 1; 2 already
+    means one completed turn. Getting that boundary backwards is easy and
+    silently drops real runs, so it is asserted in the tests.
 
     `turns_played` is required to be present: NULL is "unknown", not "turn 1",
     and a row that cannot say how far it got is kept rather than assumed short.
 
-    **Tutorial games** -- `format = 'tutorial'`, or a run on a deck whose
-    `usage_type` is 'tutorial'. `format` is the real signal: the game pins it at
-    run start (docs/DB_SCHEMA.md § Format), and tutorial runs have not used the
-    Tutorial Deck since 2026-09-24 -- they record the Starting Deck or no deck,
-    so a deck-only check put every one of them, and the tutorial boss, in the
-    regular population. The deck check stays for days before 2026-09-11, when
-    `format` reads 'standard' on every row.
+    **Tutorial games** -- a run in `tutorial_uuids` (it showed the tutorial's
+    prompts), or `format = 'tutorial'`, or a run on a deck whose `usage_type` is
+    'tutorial', or a lesson (is_lesson). The prompts are the real signal since
+    game 0.17.0 (2026-12-17): the first run turns from `tutorial` to
+    `boss_rush` as its first fight is won, so by `format` alone every tutorial
+    that went well counted as a regular run (2026-12-26). `format` still says it
+    for a run whose prompts never reached the database, and the deck for days
+    before 2026-09-11, when `format` reads 'standard' on every row.
 
-    These are a different population from a normal run whichever end they come
-    from: developer iteration on the tutorial (which does NOT trip
-    `TestingConfig.is_testing()`, so it uploads like any other run) and a real
-    player's first-time walkthrough are both scripted content, not a run whose
-    duration, act or combo is comparable to a drafted one. They are reported on
-    their own line rather than dropped, because a player working through the
-    tutorial is still activity.
+    They are their own population because the first run plays with most of the
+    game held back: its fights, picks and length are not comparable to a
+    regular run's. Reported on their own lines rather than dropped, because a
+    player working through the tutorial is still activity.
 
     Order matters: the opening-turn drop is applied FIRST, so a tutorial run
     abandoned on turn 1 is excluded outright rather than inflating the tutorial
     line.
     """
-    regular, tutorial, lessons, dropped = [], [], [], []
+    regular, tutorial, dropped = [], [], []
     for g in games:
         turns = g.get("turns_played")
         if g.get("result") == "restart" and turns is not None and _to_number(turns, 99) <= 1:
             dropped.append(g)
-        elif g.get("format") == "tutorial" or g.get("starter_deck") in tutorial_deck_ids:
+        elif (g.get("uuid") in tutorial_uuids or g.get("format") == "tutorial"
+              or g.get("starter_deck") in tutorial_deck_ids or is_lesson(g)):
             tutorial.append(g)
-        elif is_lesson(g):
-            lessons.append(g)
         else:
             regular.append(g)
-    return regular, tutorial, lessons, dropped
-
-
-# What completes each lesson format: its run's result (game docs/ONBOARDING_PLAN.md).
-LESSON_DONE = {"practice": "practice_complete"}
-LESSON_DONE_DEFAULT = "lesson_complete"
-
-
-def _lesson_stats(lessons: list[dict]) -> dict:
-    """Per lesson format, `{"runs": n, "completed": n}`. A lesson run goes on
-    into act 2 after its act 1 boss, so a later death still counts as
-    completed when it reached act 2."""
-    out: dict = {}
-    for g in lessons:
-        fmt = str(g.get("format"))
-        row = out.setdefault(fmt, {"runs": 0, "completed": 0})
-        row["runs"] += 1
-        done = g.get("result") == LESSON_DONE.get(fmt, LESSON_DONE_DEFAULT) \
-            or (fmt != "practice" and _to_number(g.get("act_reached")) >= 2)
-        row["completed"] += 1 if done else 0
-    return out
+    return regular, tutorial, dropped
 
 
 def _versions(games: list[dict]) -> dict[str, int]:
@@ -582,7 +564,8 @@ def _fetch_turn_grain_stats(solo_game_uuids: list[str]) -> dict:
         return {}
 
     try:
-        turns = _read_in("turns", ["uuid", "game_uuid", "boss_id", "boss_result"],
+        turns = _read_in("turns", ["uuid", "game_uuid", "boss_id", "boss_result", "elapsed_sec",
+                                   "rush_fight", "rush_kind", "rating_grade"],
                          "game_uuid", solo_game_uuids)
         turn_uuids = [t["uuid"] for t in turns if t.get("uuid")]
         # `node_index` too: rows equal on every column read are one row to
@@ -613,16 +596,32 @@ def _fetch_turn_grain_stats(solo_game_uuids: list[str]) -> dict:
             if t.get("uuid") and t.get("boss_id") is not None]
 
     boss_rows = [t for t in turns if t.get("boss_id") is not None]
-    # Per boss: [player wins, finished fights]. Unfinished fights (no result)
-    # are left out, as /stats bosses does.
-    boss_record = {}
+    # [player wins, finished fights], per kind of fight and, for normal fights,
+    # per boss: an elite is the same boss made harder. Unfinished fights (no
+    # result) are left out, as /stats bosses does. A boss turn with no kind is
+    # from before 2026-12-11, and a normal one.
+    boss_record, fight_kinds, grades = {}, {}, {}
+    # Per run: the furthest fight it reached, and the time its turns took. A
+    # fight's number is `rush_fight`; before it was recorded, the count.
+    run_fights, run_seconds, met = {}, {}, {}
+    for t in turns:
+        run_seconds[t["game_uuid"]] = run_seconds.get(t["game_uuid"], 0) + _to_number(t.get("elapsed_sec"))
     for t in boss_rows:
+        game = t["game_uuid"]
+        met[game] = met.get(game, 0) + 1
+        run_fights[game] = max(run_fights.get(game, 0), met[game], int(t.get("rush_fight") or 0))
+        if t.get("rating_grade"):
+            grades[t["rating_grade"]] = grades.get(t["rating_grade"], 0) + 1
         if t.get("boss_result") not in ("win", "loss"):
             continue
-        name = boss_names.get(t["boss_id"], f"boss #{t['boss_id']}")
-        rec = boss_record.setdefault(name, [0, 0])
-        rec[0] += 1 if t["boss_result"] == "win" else 0
-        rec[1] += 1
+        kind = t.get("rush_kind") or "combat"
+        records = [fight_kinds.setdefault(kind, [0, 0])]
+        if kind == "combat":
+            records.append(boss_record.setdefault(
+                boss_names.get(t["boss_id"], f"boss #{t['boss_id']}"), [0, 0]))
+        for rec in records:
+            rec[0] += 1 if t["boss_result"] == "win" else 0
+            rec[1] += 1
 
     # Level-up rewards. `options` is the denominator -- raw pick counts are
     # uninterpretable without it, because common rewards are simply offered more.
@@ -645,6 +644,11 @@ def _fetch_turn_grain_stats(solo_game_uuids: list[str]) -> dict:
     return {
         "boss_turns": len(boss_rows),
         "boss_record": boss_record,
+        "fight_kinds": fight_kinds,
+        "grades": grades,
+        "run_fights": run_fights,
+        "run_seconds": run_seconds,
+        "winning_runs": sorted({t["game_uuid"] for t in boss_rows if t.get("boss_result") == "win"}),
         "boss_wins": sum(1 for t in boss_rows if t.get("boss_result") == "win"),
         "boss_losses": sum(1 for t in boss_rows if t.get("boss_result") == "loss"),
         "regular_turns": len(regular),
@@ -658,24 +662,25 @@ def _fetch_turn_grain_stats(solo_game_uuids: list[str]) -> dict:
     }
 
 
-def _count_runs(games: list[dict]) -> tuple[int, int, int]:
-    """`(solo runs, co-op runs, legacy runs)` in a day's regular rows.
+def _count_runs(games: list[dict]) -> tuple[int, int, int, int]:
+    """`(solo runs, co-op runs, PvP matches, legacy runs)` in a day's regular rows.
 
-    Co-op counts RUNS, not rows: every participant writes their own `games`
-    row, and rows sharing a shared_run_id are one session. A co-op row with no
-    id (older builds) counts as its own run rather than vanishing. Legacy is
-    the `format` axis, orthogonal to solo / co-op (docs/DB_SCHEMA.md § Format),
-    so a legacy co-op session counts once, like any other co-op run.
+    Co-op and PvP count SESSIONS, not rows: every participant writes their own
+    `games` row, and rows sharing a shared_run_id are one. A row with no id
+    (older builds) counts as its own rather than vanishing. Legacy is the
+    `format` axis, orthogonal to the rest (docs/DB_SCHEMA.md § Format), so a
+    legacy co-op session counts once, like any other co-op run.
     """
     def run_key(g):
-        if g.get("game_type") == "coop":
+        if g.get("game_type") != "solo":
             return g.get("shared_run_id") or f"row:{g.get('uuid')}"
         return f"row:{g.get('uuid')}"
 
     solo = sum(1 for g in games if g.get("game_type") == "solo")
     coop = len({run_key(g) for g in games if g.get("game_type") == "coop"})
+    pvp = len({run_key(g) for g in games if g.get("game_type") == PVP})
     legacy = len({run_key(g) for g in games if g.get("format") == "legacy"})
-    return solo, coop, legacy
+    return solo, coop, pvp, legacy
 
 
 # A win (game 2026-11-12): the act 4 boss put down. An act 4 clear with no boss
@@ -693,22 +698,25 @@ PVP = "pvp"
 PVP_RESULT_PREFIX = "pvp "
 
 
-def _beat_win_act(games: list[dict]) -> int:
-    """How many of `games` put the act 4 boss down, however they then ended.
-    A PvP row never did: its `result` is the match's."""
-    return sum(1 for g in games if g.get("game_type") != PVP
-               and (g.get("result") in WIN_RESULTS or _to_number(g.get("act_reached")) > WIN_ACT))
+def _run_won(g: dict) -> bool:
+    """Whether a run put the act 4 boss down, however it then ended. A PvP row
+    never did: its `result` is the match's."""
+    return g.get("game_type") != PVP and (
+        g.get("result") in WIN_RESULTS or _to_number(g.get("act_reached")) > WIN_ACT)
 
 
-def _act_distribution(games: list[dict]) -> dict[int, int]:
-    """{furthest act: runs} over `games`, from the acts actually present. A run
-    with no `act_reached` is left out."""
-    acts = {}
+def _fights_reached(games: list[dict], run_fights: dict) -> dict:
+    """{furthest fight, or "won": runs} over solo runs. Every run is in it: one
+    left unfinished by the fights it played, one given up on the map before its
+    first fight under fight 1. A run that got to act 5 and lost there is under
+    the fight it lost."""
+    out: dict = {}
     for g in games:
-        act = _to_number(g.get("act_reached"))
-        if act >= 1:
-            acts[int(act)] = acts.get(int(act), 0) + 1
-    return acts
+        fight = max(run_fights.get(g.get("uuid"), 0), 1)
+        lost_past_final = fight > run_paths.FINAL_FIGHT and g.get("result") not in WIN_RESULTS
+        key = "won" if _run_won(g) and not lost_past_final else fight
+        out[key] = out.get(key, 0) + 1
+    return out
 
 
 def _fetch_daily_stats(day: date):
@@ -757,8 +765,9 @@ def _fetch_daily_stats(day: date):
     # here rather than at each call site -- the turn-grain and draft fetches used
     # to be handed the raw day, and a scripted tutorial turn is no more
     # comparable to a drafted one than a boss turn is to a regular one.
-    regular, tutorial_games, lesson_games, dropped_games = _partition_games(
-        games, _fetch_tutorial_deck_ids())
+    steps = _fetch_steps([g["uuid"] for g in games if g.get("uuid")])
+    regular, tutorial_games, dropped_games = _partition_games(
+        games, _fetch_tutorial_deck_ids(), run_paths.tutorial_games(steps))
 
     # Turn-grain data: boss outcomes, links per turn, level-up rewards.
     #
@@ -771,10 +780,8 @@ def _fetch_daily_stats(day: date):
     solo_uuids = [g["uuid"] for g in regular if g.get("uuid") and g.get("game_type") == "solo"]
     turn_grain = _fetch_turn_grain_stats(solo_uuids)
 
-    # The tutorial runs' own boss fights (Turner, 2026-11-03), read the same way
-    # and drawn in a section of their own. Kept out of `turn_grain`: a scripted
-    # tutorial fight beside a drafted one would move every boss's win rate and
-    # the average they are read against.
+    # The tutorial runs' own fights, read the same way and kept out of
+    # `turn_grain`: they would move every win rate.
     tutorial_uuids = [g["uuid"] for g in tutorial_games
                       if g.get("uuid") and g.get("game_type") == "solo"]
     tutorial_grain = _fetch_turn_grain_stats(tutorial_uuids)
@@ -788,7 +795,7 @@ def _fetch_daily_stats(day: date):
     # Unique players spans regular AND tutorial rows: someone who only played the
     # tutorial yesterday still played. Only the dropped opening-turn restarts are
     # outside every count.
-    unique_players = len({g["player_uuid"] for g in regular + tutorial_games + lesson_games})
+    unique_players = len({g["player_uuid"] for g in regular + tutorial_games})
     new_player_count = len(new_players)
 
     # Within the regular population, COUNTS stay inclusive -- a restart that got
@@ -803,7 +810,7 @@ def _fetch_daily_stats(day: date):
     ]
     restarts = sum(1 for g in regular if g.get("result") == "restart")
     coop_rows = sum(1 for g in regular if g.get("game_type") != "solo")
-    solo_runs, coop_sessions, legacy_runs = _count_runs(regular)
+    solo_runs, coop_sessions, pvp_matches, legacy_runs = _count_runs(regular)
 
     tutorial_restarts = sum(1 for g in tutorial_games if g.get("result") == "restart")
     tutorial_players = len({g["player_uuid"] for g in tutorial_games})
@@ -815,10 +822,12 @@ def _fetch_daily_stats(day: date):
     durations = [_to_number(g["elapsed_sec"]) for g in measured if g.get("elapsed_sec")]
     avg_duration = sum(durations) / len(durations) if durations else 0
     # Playtime keeps restarts in -- time spent on a run that was later abandoned
-    # was still time spent. It is the regular population only, so it does not
-    # silently absorb tutorial or opening-turn rows.
-    total_playtime = sum(_to_number(g.get("elapsed_sec")) for g in regular)
-
+    # was still time spent -- and, since 2026-12-26, tutorial runs: the first
+    # run goes on as a full one. `elapsed_sec` is only written as a run ends, so
+    # an unfinished run is the sum of its turns.
+    turn_seconds = {**(turn_grain.get("run_seconds") or {}), **(tutorial_grain.get("run_seconds") or {})}
+    total_playtime = sum(_to_number(g.get("elapsed_sec")) or turn_seconds.get(g.get("uuid"), 0)
+                         for g in regular + tutorial_games)
     turns = [_to_number(g["turns_played"]) for g in measured if g.get("turns_played")]
     avg_turns = sum(turns) / len(turns) if turns else 0
 
@@ -833,26 +842,19 @@ def _fetch_daily_stats(day: date):
             r = PVP_RESULT_PREFIX + r
         results[r] = results.get(r, 0) + 1
 
-    # How far runs got, as a distribution over `act_reached`.
-    #
-    # This replaced the `result` breakdown in the report (2026-09-17). An act is
-    # three regular turns then a boss, and BEATING that boss is what advances the
-    # act (docs/AZOTH.md), so `act_reached` already encodes boss progress -- a run
-    # sitting at act 2 cleared act 1's boss. One ladder says what the old results
-    # list and a separate "reached a boss" count said between them.
-    #
-    # Built from the values actually present rather than from a fixed 1..5 range.
-    # There are five acts today, but a fixed set of buckets cannot report a value
-    # that postdates it, and this view layer has already been bitten twice that
-    # way (CLAUDE.md, `draft_deck_view`). A sixth act would appear here on its own.
-    #
-    # The whole `regular` population, restarts included: this is a count of how
-    # far people got, not an average, so a short run is a real data point rather
-    # than something that drags a mean down. Tutorial runs get their own row
-    # (2026-11-03), counted the same way.
-    act_distribution = _act_distribution(regular)
-    tutorial_acts = _act_distribution(tutorial_games)
-    beat_win_act = _beat_win_act(regular)
+    # How far solo runs got, in fights: one run is up to eleven of them, and
+    # `act_reached` is only written as a run ends, so by acts (until 2026-12-26)
+    # every unfinished run was missing. None when the turns could not be read.
+    fights_reached = None if turn_grain.get("error") else _fights_reached(
+        [g for g in regular if g.get("game_type") == "solo"], turn_grain.get("run_fights") or {})
+    # How many tutorial runs got to the first fight, and won it.
+    tutorial_won = tutorial_at_fight = None
+    if not tutorial_grain.get("error"):
+        fight_turns = tutorial_grain.get("run_fights") or {}
+        at_fight = {r["game_uuid"] for r in steps
+                    if r.get("step") == run_paths.FIGHT_STEP and not run_paths.is_aside(r)} | set(fight_turns)
+        tutorial_at_fight = sum(1 for g in tutorial_games if g.get("uuid") in at_fight)
+        tutorial_won = len(set(tutorial_grain.get("winning_runs") or ()))
 
     boss_error = turn_grain.get("error")
     total_boss_fights = turn_grain.get("boss_turns", 0)
@@ -870,22 +872,21 @@ def _fetch_daily_stats(day: date):
         "total_playtime_sec": total_playtime,
         "avg_turns": avg_turns,
         "game_results": results,
-        "act_distribution": act_distribution,
-        "beat_win_act": beat_win_act,
+        "fights_reached": fights_reached,
         "measured_games": len(measured),
         "restarts": restarts,
         "coop_rows": coop_rows,
         "solo_runs": solo_runs,
         "coop_sessions": coop_sessions,
+        "pvp_matches": pvp_matches,
         "legacy_runs": legacy_runs,
         "tutorial_games": len(tutorial_games),
         "tutorial_restarts": tutorial_restarts,
         "tutorial_players": tutorial_players,
-        "tutorial_acts": tutorial_acts,
+        "tutorial_at_fight": tutorial_at_fight,
+        "tutorial_won": tutorial_won,
         "tutorial_grain": tutorial_grain,
-        "lesson_games": len(lesson_games),
-        "lessons": _lesson_stats(lesson_games),
-        "versions": _versions(regular + tutorial_games + lesson_games),
+        "versions": _versions(regular + tutorial_games),
         "dropped_opening_turn": len(dropped_games),
         "boss_error": boss_error,
         "turn_grain": turn_grain,
@@ -903,8 +904,7 @@ def _fetch_daily_stats(day: date):
 # Caleb. The players who arrived in the 14 days up to the end of the reported
 # day, so a backfilled report shows the paths as they stood that day.
 PATHS_DAYS = 14
-# Four regular runs, then Later (Turner, 2026-11-12: 8 from 2026-11-03, when
-# the lesson rows had not yet made the card taller).
+# Four runs after the first, then Later.
 PATHS_RUNS = 4
 
 
@@ -979,7 +979,10 @@ def _fetch_day_surveys(day: date):
 
 
 def _survey_messages(stats: dict, day: date) -> list[dict]:
-    card = stats_cards.survey_answers_card(stats_cards.survey_tally(stats.get("surveys") or []),
+    rows = stats.get("surveys") or []
+    if not any(r.get("outcome") == "answered" for r in rows):
+        return []      # shown but skipped by everyone: nothing to read (2026-12-26)
+    card = stats_cards.survey_answers_card(stats_cards.survey_tally(rows),
                                            period=f"{day.isoformat()} · Central time",
                                            cohort="players")
     if card is None:
@@ -1027,10 +1030,10 @@ def _build_update_messages(stats: dict, day: date) -> list[dict]:
     color = 0x7B2D8E
 
     # "Nothing happened" has to consider the split-out populations too. A day of
-    # pure tutorial or lesson play, or of nothing but opening-turn restarts, has
+    # pure tutorial play, or of nothing but opening-turn restarts, has
     # total_games == 0 and is NOT a quiet day -- reporting one would hide the
     # very rows this split exists to make visible.
-    if stats["total_games"] == 0 and not stats.get("tutorial_games") and not stats.get("lesson_games"):
+    if stats["total_games"] == 0 and not stats.get("tutorial_games"):
         lines = ["No runs were played that day."]
         if stats.get("dropped_opening_turn"):
             lines.append(

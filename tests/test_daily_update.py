@@ -401,7 +401,7 @@ def test_a_day_with_runs_is_one_image_message():
     carrying the picture, so Discord's field and embed limits no longer apply."""
     messages = du._build_update_messages({
         "total_games": 1, "unique_players": 1, "new_players": 0, "total_playtime_sec": 60,
-        "act_distribution": {1: 1}, "turn_grain": {}, "draft": {},
+        "fights_reached": {1: 1}, "turn_grain": {}, "draft": {},
     }, DAY)
     assert len(messages) == 1
     assert messages[0]["file"].filename == "daily.png"
@@ -430,7 +430,7 @@ def test_the_paths_image_follows_the_days_image():
     second image."""
     messages = du._build_update_messages({
         "total_games": 1, "unique_players": 1, "new_players": 0, "total_playtime_sec": 60,
-        "act_distribution": {1: 1}, "turn_grain": {}, "draft": {}, "paths": _paths_stats(),
+        "fights_reached": {1: 1}, "turn_grain": {}, "draft": {}, "paths": _paths_stats(),
     }, DAY)
     assert [m["file"].filename for m in messages] == ["daily.png", "paths.png"]
 
@@ -769,7 +769,7 @@ def test_turn_one_is_abandoned_during_the_first_turn_not_after_it():
         _g(uuid="dropped", result="restart", turns_played=1),
         _g(uuid="kept", result="restart", turns_played=2),
     ]
-    regular, tutorial, _, dropped = du._partition_games(rows, set())
+    regular, tutorial, dropped = du._partition_games(rows, set())
 
     assert [g["uuid"] for g in dropped] == ["dropped"]
     assert [g["uuid"] for g in regular] == ["kept"]
@@ -783,7 +783,7 @@ def test_only_restarts_are_dropped_on_turn_one():
         _g(uuid="open", result=None, turns_played=1),
         _g(uuid="restart", result="restart", turns_played=1),
     ]
-    regular, _, _, dropped = du._partition_games(rows, set())
+    regular, _, dropped = du._partition_games(rows, set())
 
     assert [g["uuid"] for g in dropped] == ["restart"]
     assert {g["uuid"] for g in regular} == {"death", "open"}
@@ -791,7 +791,7 @@ def test_only_restarts_are_dropped_on_turn_one():
 
 def test_unknown_turn_count_is_not_assumed_to_be_turn_one():
     """NULL turns_played means "unknown", not "turn 1" -- keep the row."""
-    regular, _, _, dropped = du._partition_games(
+    regular, _, dropped = du._partition_games(
         [_g(uuid="x", result="restart", turns_played=None)], set())
 
     assert dropped == []
@@ -805,7 +805,7 @@ def test_tutorial_runs_are_split_out_but_not_dropped():
         _g(uuid="tut", starter_deck=TUTORIAL_DECK, turns_played=6),
         _g(uuid="real", starter_deck=29, turns_played=6),
     ]
-    regular, tutorial, _, dropped = du._partition_games(rows, {TUTORIAL_DECK})
+    regular, tutorial, dropped = du._partition_games(rows, {TUTORIAL_DECK})
 
     assert [g["uuid"] for g in tutorial] == ["tut"]
     assert [g["uuid"] for g in regular] == ["real"]
@@ -822,16 +822,27 @@ def test_a_tutorial_format_run_is_a_tutorial_whatever_its_deck():
         _g(uuid="no_deck", format="tutorial", starter_deck=None),
         _g(uuid="real", format="standard", starter_deck=29),
     ]
-    regular, tutorial, _, _ = du._partition_games(rows, {TUTORIAL_DECK})
+    regular, tutorial, _ = du._partition_games(rows, {TUTORIAL_DECK})
 
     assert {g["uuid"] for g in tutorial} == {"starting_deck", "no_deck"}
+    assert [g["uuid"] for g in regular] == ["real"]
+
+
+def test_a_tutorial_relabelled_boss_rush_is_not_a_regular_run():
+    """REGRESSION (2026-12-26): the first run becomes `boss_rush` as its first
+    fight is won, so every tutorial that went well counted as a regular run and
+    its fights moved the win rates."""
+    rows = [_g(uuid="tut", format="boss_rush"), _g(uuid="real", format="boss_rush")]
+    regular, tutorial, _ = du._partition_games(rows, set(), {"tut"})
+
+    assert [g["uuid"] for g in tutorial] == ["tut"]
     assert [g["uuid"] for g in regular] == ["real"]
 
 
 def test_a_tutorial_deck_run_from_before_format_is_still_a_tutorial():
     """Rows before 2026-09-11 all read format 'standard'; for those days the
     deck is the only signal, and a repost of one must still split them out."""
-    regular, tutorial, _, _ = du._partition_games(
+    regular, tutorial, _ = du._partition_games(
         [_g(uuid="old", format="standard", starter_deck=TUTORIAL_DECK)], {TUTORIAL_DECK})
 
     assert [g["uuid"] for g in tutorial] == ["old"]
@@ -841,7 +852,7 @@ def test_a_tutorial_deck_run_from_before_format_is_still_a_tutorial():
 def test_the_opening_turn_drop_is_applied_before_the_tutorial_split():
     """Order matters: a tutorial run abandoned on turn 1 is excluded outright,
     not counted on the tutorial line."""
-    regular, tutorial, _, dropped = du._partition_games(
+    regular, tutorial, dropped = du._partition_games(
         [_g(uuid="x", starter_deck=TUTORIAL_DECK, result="restart", turns_played=1)],
         {TUTORIAL_DECK},
     )
@@ -853,7 +864,7 @@ def test_the_opening_turn_drop_is_applied_before_the_tutorial_split():
 def test_unknown_deck_stays_in_the_regular_population():
     """186 historical rows have a NULL starter_deck. Unclassifiable is counted,
     not hidden -- over-reporting activity beats silently deleting it."""
-    regular, tutorial, _, _ = du._partition_games([_g(uuid="x", starter_deck=None)], {TUTORIAL_DECK})
+    regular, tutorial, _ = du._partition_games([_g(uuid="x", starter_deck=None)], {TUTORIAL_DECK})
 
     assert [g["uuid"] for g in regular] == ["x"]
     assert tutorial == []
@@ -922,7 +933,7 @@ def test_daily_stats_derives_every_number_from_the_regular_population(monkeypatc
     assert stats["dropped_opening_turn"] == 1
     assert stats["unique_players"] == 2           # a tutorial-only player still played
     assert stats["max_level"] == 9                # not the tutorial's 1
-    assert stats["total_playtime_sec"] == 1507    # not 1598
+    assert stats["total_playtime_sec"] == 1567    # the tutorial's 60s too, not the dropped 31
     assert stats["game_results"] == {"death": 1}
     # The downstream fetches saw the regular uuids ONLY.
     assert stats["turn_grain"] == {"uuids": ["real"]}
@@ -931,8 +942,7 @@ def test_daily_stats_derives_every_number_from_the_regular_population(monkeypatc
     # pooled with the regular ones, and the dropped run is in neither.
     assert stats["tutorial_grain"] == {"uuids": ["tut"]}
     assert sorted(grain_calls) == [["real"], ["tut"]]
-    assert stats["act_distribution"] == {3: 1}
-    assert stats["tutorial_acts"] == {1: 1}
+    assert stats["fights_reached"] == {1: 1}
 
 
 def test_the_day_is_bucketed_on_started_at_not_finished_at(monkeypatch):
@@ -1072,8 +1082,9 @@ def test_an_unfinished_fight_is_not_in_the_boss_record(monkeypatch):
 
 def _daily(**extra):
     stats = {"total_games": 11, "unique_players": 6, "new_players": 2,
-             "total_playtime_sec": 18720, "act_distribution": {1: 3, 2: 4, 3: 3, 4: 1},
+             "total_playtime_sec": 18720, "fights_reached": {1: 3, 4: 4, 7: 3, "won": 1},
              "turn_grain": {"boss_record": {"Veln": [0, 3], "Marrox": [3, 3]},
+                            "fight_kinds": {"combat": [3, 6], "elite": [1, 2]}, "grades": {"D": 2, "S": 1},
                             "top_rewards": [("Hero", {"taken": 5, "offered": 6, "rate": 5 / 6})],
                             "levelup_packs": 18},
              "draft": {"item_rates": [
@@ -1089,27 +1100,39 @@ def _heads(card):
 
 
 def test_the_daily_card_has_every_section_with_data():
-    assert _heads(_daily()) == ["How far runs got", "Boss fights", "Level-up picks", "Draft"]
+    assert _heads(_daily()) == ["How far solo runs got", "Fights won", "Fight grades",
+                                "Normal fights by boss", "Level-up picks", "Draft"]
 
 
 def test_a_section_with_nothing_in_it_is_not_drawn():
-    assert _heads(_daily(turn_grain={}, draft={})) == ["How far runs got"]
-
-
-def test_the_strip_counts_the_days_act_4_wins():
-    """2026-11-12: the win is the act 4 boss, which can end a run in act 4 (no
-    boss key), so the strip reads the day's own count, not act_reached."""
-    strip = next(b for b in _daily(beat_win_act=1).blocks if isinstance(b, sc.ActStripRow))
-    assert strip.cleared == 1 and sum(strip.acts.values()) == 11
+    assert _heads(_daily(turn_grain={}, draft={})) == ["How far solo runs got"]
 
 
 def test_a_boss_rush_won_is_a_win_and_a_pvp_victory_is_not():
     """game 2026-12-04: boss rush is the only mode and a win ends as
     boss_rush_complete, in act 4 like a death at its last fight."""
-    games = [{"result": "boss_rush_complete", "act_reached": 4, "game_type": "solo"},
-             {"result": "death", "act_reached": 4, "game_type": "solo"},
-             {"result": "victory", "act_reached": 1, "game_type": "pvp"}]
-    assert du._beat_win_act(games) == 1
+    assert du._run_won({"result": "boss_rush_complete", "act_reached": 4, "game_type": "solo"})
+    assert not du._run_won({"result": "death", "act_reached": 4, "game_type": "solo"})
+    assert not du._run_won({"result": "victory", "act_reached": 1, "game_type": "pvp"})
+
+
+def test_every_solo_run_is_in_how_far_they_got():
+    """An unfinished run has no act_reached, so by acts it was missing
+    (2026-12-26); one lost in act 5 is under the fight it lost."""
+    games = [{"uuid": "open", "result": None, "act_reached": None, "game_type": "solo"},
+             {"uuid": "gave_up", "result": "death", "act_reached": 1, "game_type": "solo"},
+             {"uuid": "won", "result": "boss_rush_complete", "act_reached": 4, "game_type": "solo"},
+             {"uuid": "act5", "result": "death", "act_reached": 5, "game_type": "solo"}]
+    assert du._fights_reached(games, {"open": 4, "won": 11, "act5": 12}) == {4: 1, 1: 1, "won": 1, 12: 1}
+
+
+def test_an_elite_is_not_in_its_bosss_record(monkeypatch):
+    turns = TURNS + [dict(TURNS[3], uuid="t5", boss_result="loss", rush_kind="elite", rush_fight=2)]
+    _install_turn_grain(monkeypatch, turns, NODES, LEVELUPS)
+    grain = du._fetch_turn_grain_stats(["g1"])
+    assert grain["boss_record"] == {"Veln": [1, 1]}
+    assert grain["fight_kinds"] == {"combat": [1, 1], "elite": [0, 1]}
+    assert grain["run_fights"] == {"g1": 2}
 
 
 def test_one_day_flags_nothing():
@@ -1130,11 +1153,11 @@ def test_co_op_counts_sessions_not_participant_rows():
              {"uuid": "c", "game_type": "coop", "shared_run_id": "s1"},
              {"uuid": "d", "game_type": "coop", "shared_run_id": "s2"},
              {"uuid": "e", "game_type": "solo"}]
-    assert du._count_runs(games) == (1, 2, 0)
+    assert du._count_runs(games) == (1, 2, 0, 0)
 
 
 def test_a_co_op_row_with_no_session_id_still_counts():
-    assert du._count_runs([{"uuid": "a", "game_type": "coop", "shared_run_id": None}]) == (0, 1, 0)
+    assert du._count_runs([{"uuid": "a", "game_type": "coop", "shared_run_id": None}]) == (0, 1, 0, 0)
 
 
 def test_legacy_counts_solo_runs_and_co_op_sessions_once_each():
@@ -1142,7 +1165,7 @@ def test_legacy_counts_solo_runs_and_co_op_sessions_once_each():
              {"uuid": "b", "game_type": "coop", "shared_run_id": "s1", "format": "legacy"},
              {"uuid": "c", "game_type": "coop", "shared_run_id": "s1", "format": "legacy"},
              {"uuid": "d", "game_type": "solo", "format": "standard"}]
-    assert du._count_runs(games) == (2, 1, 2)
+    assert du._count_runs(games) == (2, 1, 0, 2)
 
 
 def test_co_op_and_legacy_tiles_show_even_at_zero():
@@ -1158,11 +1181,11 @@ def test_co_op_and_legacy_tiles_show_even_at_zero():
 
 def test_the_report_is_the_day_then_paths_then_tutorial_steps_then_surveys():
     from azoth_logic import tutorial_steps as ts
-    funnel = ts.Funnel(1, [ts.Step("intro", "turn 1", reached=1)])
+    funnel = ts.Funnel(1, [ts.Step("intro", ts.TRAINING_1, reached=1)])
     paths, since, until = _paths_stats()
     messages = du._build_update_messages({
         "total_games": 1, "unique_players": 1, "new_players": 0, "total_playtime_sec": 60,
-        "act_distribution": {1: 1}, "turn_grain": {}, "draft": {},
+        "fights_reached": {1: 1}, "turn_grain": {}, "draft": {},
         "paths": (paths, since, until), "tutorial_steps": (funnel, since, until),
         "surveys": [{"id": 1, "question_id": "fun", "moment": "loss", "outcome": "answered",
                      "answer": "4", "run_number": 1, "has_comment": False}],
@@ -1208,7 +1231,7 @@ def test_unreadable_surveys_cost_only_their_image(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 2026-11-12: Central Time, developers, lessons, builds
+# 2026-11-12: Central Time, developers, builds
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("day,hours", [
@@ -1250,35 +1273,11 @@ def test_developers_are_left_out_of_the_day(monkeypatch):
     assert stats["versions"] == {"0.12.3": 1}
 
 
-def test_lesson_and_practice_runs_are_their_own_population():
-    rows = [_g(uuid="l2", format="lesson_2"), _g(uuid="pr", format="practice"),
-            _g(uuid="tut", format="tutorial"), _g(uuid="real")]
-    regular, tutorial, lessons, dropped = du._partition_games(rows, set())
-    assert [g["uuid"] for g in lessons] == ["l2", "pr"]
+def test_an_old_days_lesson_runs_are_not_regular_runs():
+    rows = [_g(uuid="l2", format="lesson_2"), _g(uuid="pr", format="practice"), _g(uuid="real")]
+    regular, tutorial, _ = du._partition_games(rows, set())
+    assert [g["uuid"] for g in tutorial] == ["l2", "pr"]
     assert [g["uuid"] for g in regular] == ["real"]
-    assert [g["uuid"] for g in tutorial] == ["tut"] and dropped == []
-
-
-def test_a_lesson_played_on_past_its_boss_still_counts_as_completed():
-    """Lesson Complete offers to play on into act 2; that run then ends in a
-    death or later, not as lesson_complete."""
-    stats = du._lesson_stats([
-        _g(format="lesson_3", result="lesson_complete", act_reached=2),
-        _g(format="lesson_3", result="death", act_reached=3),
-        _g(format="lesson_3", result="death", act_reached=1),
-        _g(format="practice", result="practice_complete", act_reached=1),
-        _g(format="practice", result="death", act_reached=1),
-    ])
-    assert stats == {"lesson_3": {"runs": 3, "completed": 2},
-                     "practice": {"runs": 2, "completed": 1}}
-
-
-def test_a_lesson_only_day_is_not_a_quiet_day():
-    stats = {"total_games": 0, "tutorial_games": 0, "lesson_games": 2,
-             "lessons": {"lesson_2": {"runs": 2, "completed": 1}},
-             "unique_players": 1, "new_players": 0, "total_playtime_sec": 0,
-             "turn_grain": {}, "draft": {}}
-    assert "file" in du._build_update_messages(stats, DAY)[0]
 
 
 def test_the_header_names_the_builds_most_runs_first():
