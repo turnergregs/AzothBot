@@ -122,6 +122,22 @@ def test_to_number_coerces_or_falls_back(value, expected):
     assert du._to_number(value) == expected
 
 
+@pytest.mark.parametrize("value,log10", [
+    ("1.234567e12", 12.0915),
+    ("1.234567e26000", 26000.0915),     # float() reads this as infinity
+    ("9" * 26000, 26000.0),             # plain digits, as recorded before 2026-12-27
+])
+def test_a_huge_combo_is_read_whole(value, log10):
+    number = du._to_number(value)
+    assert isinstance(number, int)
+    assert math.log10(number) == pytest.approx(log10, abs=1e-4)
+
+
+def test_an_absurd_exponent_is_not_written_out():
+    """Players' machines write this column: a billion digits would hang the bot."""
+    assert du._to_number("1e999999999") == 0
+
+
 # ---------------------------------------------------------------------------
 # Turn-grain aggregation
 # ---------------------------------------------------------------------------

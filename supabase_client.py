@@ -1,9 +1,15 @@
 import base64
 import json
 import os
+import sys
 from supabase import create_client, Client
 from dotenv import load_dotenv
 load_dotenv()
+
+# Python refuses to read a whole number longer than 4,300 digits. `combo_numeric`
+# is sent with every digit of a run's best combo, so one huge run would fail every
+# query that returns it. Set here because every database read imports this module.
+sys.set_int_max_str_digits(0)
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")

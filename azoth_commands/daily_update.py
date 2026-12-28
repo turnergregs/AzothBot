@@ -3,10 +3,12 @@ import io
 import json
 import math
 import os
+import re
 import tempfile
 import traceback
 import nextcord
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from nextcord import Interaction, SlashOption
 from nextcord.ext import tasks
 from azoth_commands.helpers import safe_interaction, AUTHORIZED_USER_IDS
@@ -168,13 +170,23 @@ def _format_utc_to_local(hour_utc: int, minute_utc: int, utc_offset: int) -> str
 # Supabase data fetching
 # ---------------------------------------------------------------------------
 
+# A combo of a trillion or more, as the game writes it since 2026-12-27:
+# "1.234567e26000". The exponent is held to five digits, as combo_numeric() holds
+# it: the column is written by players' machines, and a longer one would take all
+# the memory there is to write out.
+_E_NOTATION = re.compile(r"\d+(\.\d+)?e\+?\d{1,5}")
+
+
 def _to_number(value, default=0):
     """Coerce a possibly-stringified numeric DB value to int/float.
 
-    PostgREST returns large numeric columns (e.g. the BigNum-backed
+    PostgREST returns large numeric columns (e.g.
     `highest_combo`, and sometimes `elapsed_sec` / `turns_played`) as strings,
     which breaks arithmetic like sum()/+/max(). Falls back to `default` for
     non-numeric values (e.g. a serialized BigNum object) so stats never crash.
+
+    E notation becomes a whole number, because float() makes it infinity past
+    about 1e308.
     """
     if value is None:
         return default
@@ -182,13 +194,16 @@ def _to_number(value, default=0):
         return default
     if isinstance(value, (int, float)):
         return value
+    if isinstance(value, str) and _E_NOTATION.fullmatch(value):
+        return int(Decimal(value))
     try:
         return int(value)
     except (TypeError, ValueError):
         try:
-            return float(value)
+            number = float(value)
         except (TypeError, ValueError):
             return default
+        return number if math.isfinite(number) else default
 
 
 # Every read here goes through fetch_all, which pages (2026-11-12). Until then
@@ -390,7 +405,7 @@ def _fetch_draft_stats(game_uuids: list[str], game_by_uuid: dict) -> dict:
     # games it appeared in.
     #
     # This was `level_reached + highest_combo`, which added a linear quantity to
-    # an exponential one -- combo is a BigNum growing exponentially, so it
+    # an exponential one -- combo grows exponentially, so it
     # swamped the level term completely and the "score" was combo with noise.
     # (Same class of error as the avg_combo the analytics views used to report;
     # see docs/ANALYTICS.md.)

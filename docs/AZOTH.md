@@ -109,7 +109,7 @@ folding it in put a permanent floor under pattern counts and made
 | **Link** | A set of cards played together; the core action |
 | **Node** | One slot on the turn timeline, consumed by a link **or** a skip. "Links played" and "nodes consumed" are different numbers |
 | **Skip** | Spending a node to redraw instead of playing. Only during boss fights |
-| **Combo** | Score built during link resolution. Grows **exponentially** — stored as an arbitrary-precision BigNum, which is why it's a `text` column and must never be averaged |
+| **Combo** | Score built during link resolution. Grows **exponentially** — recorded as digits or E notation, which is why it's a `text` column and must never be averaged |
 | **Valence** | A card's number, 1–6 |
 | **Element** | `blood`, `sol`, `anima`, `default` |
 | **Attunement** | Capacity for aspects. `max_attunement` is how many the player can hold; each aspect takes one slot. It is **not** a per-aspect field |
