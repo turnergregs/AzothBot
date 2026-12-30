@@ -154,8 +154,8 @@ and the file to how it is drawn:
 | Kind | Files | Drawn as |
 |---|---|---|
 | Recipe: blank base + number | `generic_N`, `Nlife`, `Nlife_inv`, `Ncombo` | `generic_empty` / `life` / `combo` with "N" set in Aldrich on its ink: caps 0.45 of the ink height, held to 0.62 of its width, raised 2%, near-black (white on a black heart for `_inv`), stroked to thicken it |
-| Recipe: tag | `Nbonus` -> "xN", `NptMbonus` -> "xN.M", `Nmult` -> "N" | A rounded rectangle 0.8 x 1.25 x the size tall, as wide as its label plus padding and never narrower than tall; the token's tint lands on it (perma bonus is a gold tag) |
-| Recipe: pointer | `Ndamage`, `escalateN` | A pointer, square left edge and a point right: white with "N" (damage), or gold with a triangle and "N" (escalate) |
+| Recipe: tag | `Nbonus` -> "xN", `NptMbonus` -> "xN.M", `Nmult` -> "N" | A rounded rectangle 0.8 x 1.25 x the size tall, as wide as its label plus padding and never narrower than tall; the token's tint lands on it (perma bonus is a gold tag). A bare `bonus` (`[bonus]`, `[perm_bonus]`) is the tag empty |
+| Recipe: pointer | `Ndamage`, `escalateN` | A pointer, square left edge and a point right: white with "N" (damage), or gold with a triangle and "N" (escalate). A bare `damage` is the white one empty, one digit wide |
 | Symbol | the hexagons, valence and element icons, the pattern icons | Its PNG, anchored on `generic_empty`'s hexagon so a pattern icon's badge hangs below |
 | Operator | `and_icon`, `or_icon` | Bold "&" / "\|\|" words with ordinary spacing |
 | Anything else | `[up]`, `[inert]`, `[magnify_N]`, ... | Its PNG at its token's authored height (50, or 67.5 for life / mult / bonus / magnify) x size / 40 |
@@ -556,6 +556,11 @@ shader's texture era; the game draws the mirrored SDF now.
 
 **A second valence** in the opposite top corner (`VALENCE2_REL`), hidden by
 default in `card.tscn` and shown only by `set_split_card_visuals()`.
+
+**Every number is drawn twice** (2026-12-30), as the game does: again in the bottom
+corner diagonally opposite its top one (`VALENCE_BOTTOM_REL`,
+`VALENCE2_BOTTOM_REL`; `BaseCard.ALWAYS_BOTTOM_NUMBERS`). So a plain card has it top
+left and bottom right, and a split card one in all four corners.
 
 **Two-toned art.** From `GlobalVars.get_eigenfunction_colors()`: the accent zone
 (alpha 1.0) keeps the card's own element, and the base zone (alpha 0.5) takes the

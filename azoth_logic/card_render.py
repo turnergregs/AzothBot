@@ -206,25 +206,17 @@ def _base_face(card: dict) -> Image.Image:
     draw = ImageDraw.Draw(canvas)
     colour = L.element_color(card.get("element"))
 
-    # --- Valence, in the corner wedge the border art provides ---------------
+    # --- Valence, in the top and bottom lobes of its side -------------------
     # A colourless card hides its valence corner (BaseCard._apply_colorless_visuals).
     valence = card.get("valence")
     if valence is not None and not L.is_colorless(card):
-        vx, vy, vw, vh = L.VALENCE_REL
-        box = (L.SYMBOL[0] + vx, L.SYMBOL[1] + vy, vw, vh)
-        _draw_centered_line(draw, str(int(valence)), _font(L.VALENCE_SIZE), box,
-                            L.VALENCE_COLOR, outline=L.VALENCE_OUTLINE,
-                            outline_color=L.VALENCE_OUTLINE_COLOR)
+        _draw_valence(draw, valence, L.VALENCE_REL, L.VALENCE_BOTTOM_REL)
 
-    # A split card's second valence, in the opposite corner. Hidden by default
+    # A split card's second valence, in the other two corners. Hidden by default
     # in card.tscn and only shown by set_split_card_visuals().
     face = L.split_face(card)
     if face is not None and face[1] is not None:
-        vx, vy, vw, vh = L.VALENCE2_REL
-        box = (L.SYMBOL[0] + vx, L.SYMBOL[1] + vy, vw, vh)
-        _draw_centered_line(draw, str(int(face[1])), _font(L.VALENCE_SIZE), box,
-                            L.VALENCE_COLOR, outline=L.VALENCE_OUTLINE,
-                            outline_color=L.VALENCE_OUTLINE_COLOR)
+        _draw_valence(draw, face[1], L.VALENCE2_REL, L.VALENCE2_BOTTOM_REL)
 
     # --- Name + subtype, the VBoxContainer ----------------------------------
     # The VBox centres its children vertically as a group, with a fixed
@@ -351,6 +343,15 @@ def compose(card: dict, face: Image.Image, art: Image.Image | None) -> Image.Ima
     if art is not None:
         frame.alpha_composite(art, (round(L.ART[0]), round(L.ART[1])))
     return _with_badges(card, frame)
+
+
+def _draw_valence(draw, valence, *rels):
+    """One side's number in each of its corners, `rels` relative to SYMBOL."""
+    for vx, vy, vw, vh in rels:
+        box = (L.SYMBOL[0] + vx, L.SYMBOL[1] + vy - L.VALENCE_RAISE, vw, vh)
+        _draw_centered_line(draw, str(int(valence)), _font(L.VALENCE_SIZE), box,
+                            L.VALENCE_COLOR, outline=L.VALENCE_OUTLINE,
+                            outline_color=L.VALENCE_OUTLINE_COLOR)
 
 
 def _draw_centered_line(draw, text, font, box, fill, outline=0, outline_color=(0, 0, 0)):

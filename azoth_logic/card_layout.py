@@ -66,10 +66,19 @@ BADGE_CIRCLE_IN_ICON = (26.48 / 51.0, 26.0 / 51.0, 22.12 / 51.0)
 BADGE_PAD = 56
 
 # ValenceLabel is a child of Symbol, so its offsets are relative to SYMBOL.
-VALENCE_REL = (15.667, 2.0, 41.0, 57.0)     # x, y, w, h within SYMBOL
+# x, y, w, h within SYMBOL; 60 tall by its custom_minimum_size, not its offsets.
+VALENCE_REL = (15.667, 2.0, 41.0, 60.0)
 # Second_ValenceLabel, for split cards (phase 2). Offsets are relative to Symbol
 # but place it on the opposite corner.
 VALENCE2_REL = (484.0, 2.333, 41.0, 60.0)
+# Each side's number again in the bottom corner diagonally opposite, which every
+# card shows (BaseCard.ALWAYS_BOTTOM_NUMBERS): the "Bottom" child of each label,
+# anchored to its parent's centre, here worked out relative to SYMBOL too.
+VALENCE_BOTTOM_REL = (481.167, 675.0, 41.0, 60.0)
+VALENCE2_BOTTOM_REL = (13.0, 675.333, 41.0, 60.0)
+# A Label centres its line box, which leaves a digit this far above the middle of
+# the box, where _draw_centered_line puts its ink. Measured on the game's renders.
+VALENCE_RAISE = 6.0
 
 # --- Type styling ----------------------------------------------------------
 FONT_FILE = "Aldrich-Regular.ttf"
@@ -125,7 +134,7 @@ def wrap_width(box_width: float) -> float:
 # Element colours, matching GlobalVars / the game's symbol tints. Used for the
 # border blobs, the subtype line, the art's accent zone and the damage badge.
 ELEMENT_COLORS = {
-    "blood": (255, 0, 0),
+    "blood": (239, 18, 18),
     "sol": (249, 164, 16),
     "anima": (135, 105, 233),
 }

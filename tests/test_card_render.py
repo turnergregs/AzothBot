@@ -334,7 +334,7 @@ def test_departure_override_is_honoured():
 
 
 @pytest.mark.parametrize("element,accent", [
-    ("sol", (249, 164, 16)), ("blood", (255, 0, 0)), ("anima", (135, 105, 233)),
+    ("sol", (249, 164, 16)), ("blood", (239, 18, 18)), ("anima", (135, 105, 233)),
 ])
 def test_card_art_colours(element, accent):
     """The accent zone (alpha 1.0) takes the element colour; the base stays white."""

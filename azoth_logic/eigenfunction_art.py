@@ -50,7 +50,7 @@ ART_SIZE = (275, 275)
 # Colour zones. For a card the accent (A = 1.0) takes the element colour and the
 # base (A = 0.5) stays white -- see GlobalVars.get_eigenfunction_colors().
 ELEMENT_COLORS = {
-    "blood": (255, 0, 0),
+    "blood": (239, 18, 18),
     "sol": (249, 164, 16),
     "anima": (135, 105, 233),
 }

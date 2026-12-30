@@ -87,12 +87,15 @@ TAG = "tag"
 ESCALATE = "escalate"
 
 # file-name pattern -> how to draw it, first match wins (InlineIcons.RECIPES).
+# A name with no number (`bonus.png`, `damage.png`) is the empty symbol.
 RECIPES = [
     (re.compile(r"^(\d+)damage\.png$"), {"shape": ESCALATE, "label": "{1}"}),
+    (re.compile(r"^damage\.png$"), {"shape": ESCALATE, "label": ""}),
     (re.compile(r"^escalate(\d+)\.png$"), {"shape": ESCALATE, "label": "", "label2": "{1}"}),
     (re.compile(r"^generic_(\d+)\.png$"), {"base": "generic_empty.png", "label": "{1}"}),
     (re.compile(r"^(\d+)pt(\d+)bonus\.png$"), {"shape": TAG, "label": "x{1}.{2}"}),
     (re.compile(r"^(\d+)bonus\.png$"), {"shape": TAG, "label": "x{1}"}),
+    (re.compile(r"^bonus\.png$"), {"shape": TAG, "label": ""}),
     (re.compile(r"^(\d+)mult\.png$"), {"shape": TAG, "label": "{1}"}),
     (re.compile(r"^(\d+)life_inv\.png$"), {"base": "life.png", "label": "{1}",
                                            "base_tint": (0, 0, 0), "label_color": (255, 255, 255)}),
@@ -120,7 +123,7 @@ OPERATORS = {"and_icon.png": "&", "or_icon.png": "||"}
 
 SUPERSAMPLE = 4
 
-WEAPON_TOKEN = re.compile(r"\[(\d+damage|escalate\d+)\]")
+WEAPON_TOKEN = re.compile(r"\[(\d*damage|escalate\d+)\]")
 
 
 @dataclass
@@ -378,12 +381,13 @@ def _draw_label(big: Image.Image, text: str, label_size: int, x: float, baseline
 # ---------------------------------------------------------------------------
 
 def _escalate_metrics(label: str, label2: str, h: float) -> dict:
-    """Typesetter._escalate_metrics: x positions from the pointer's left edge."""
-    is_damage = label != ""
+    """Typesetter._escalate_metrics: x positions from the pointer's left edge.
+    With neither label it is the empty damage pointer, one digit wide."""
+    is_damage = label != "" or label2 == ""
     number = label if is_damage else label2
     cap = ESCALATE_DAMAGE_CAP if is_damage else ESCALATE_AMOUNT_CAP
     number_size = max(int(round(cap * h / cap_ratio())), 1)
-    number_w = text_width(number, number_size)
+    number_w = text_width(number or "0", number_size)
     arrow_h = 0.0 if is_damage else ESCALATE_ARROW_HEIGHT * h
     arrow_w = arrow_h * 1.15
     arrow_gap = 0.0 if is_damage else 0.1 * h
