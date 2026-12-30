@@ -428,7 +428,7 @@ A checklist that covers most mistakes. Details for each are in
 | `finished_at` | timestamptz | Run end **only since 2026-09-08**. Before that nothing wrote it and it held the run's OPEN time — see [caveat 14](#query-caveats) |
 | `elapsed_sec` | bigint | |
 | `turns_played`, `act_reached`, `level_reached`, `deck_size` | bigint | Aggregates of series now held in `turns` |
-| `highest_combo` | **text** | Serialized BigNum. Not numerically aggregatable. |
+| `highest_combo` | **text** | Whole digits, or E notation from a trillion up (game builds after 2026-12-27). Not numerically aggregatable. |
 | `hero_activations` | bigint | |
 | `created_at` | timestamptz NOT NULL | Insert time. `open_run` writes the row on the run's **first save**, so this is roughly run start |
 | `result` | text | `death` / `patterned` / `no_boss_key` / `victory` / `restart`. NULL on legacy rows. |

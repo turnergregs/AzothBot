@@ -7,7 +7,14 @@ like an empty result.** Every call site in this codebase renders `[]` as
 """
 import pytest
 
+import json
+
 import supabase_helpers as h
+
+
+def test_a_number_of_any_length_can_be_read_from_a_reply():
+    """combo_numeric comes with every digit; Python stops at 4,300 by default."""
+    assert json.loads("9" * 26001) > 10 ** 26000
 
 
 # ---------------------------------------------------------------------------

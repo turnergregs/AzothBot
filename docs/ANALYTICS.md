@@ -1558,6 +1558,11 @@ channel once; and every missed day is backfilled.
 
 ### Caveats specific to the report
 
+- **A combo of a trillion or more is E notation** (`1.234567e26000`) from game
+  builds after 2026-12-27, and plain digits at any size before. `_to_number` reads
+  both as a whole number; `float()` would make it infinity past about 1e308.
+  `supabase_client.py` lifts Python's 4,300-digit limit, because `combo_numeric`
+  comes back with every digit.
 - **`_to_number` exists because PostgREST returns large numerics as strings.**
   `highest_combo`, and sometimes `elapsed_sec` and `turns_played`, arrive as
   `str`. It falls back to a default rather than crashing — so a value it cannot
